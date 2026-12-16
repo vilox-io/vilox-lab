@@ -1,7 +1,7 @@
 import webview from '@ohos.web.webview';
 import preferences from '@ohos.data.preferences';
 import common from '@ohos.app.ability.common';
-import { labGet, labPost, labServer, NetResult } from './LabNet';
+import { labGet, labPost, NetResult } from './LabNet';
 import { openDeepLink } from './LabState';
 import { RotationFixture, labRotation } from './RotationFixture';
 
@@ -272,7 +272,7 @@ export struct HybridScreen {
       Text('From web: ' + (this.fromWeb.length > 0 ? this.fromWeb : 'none')).id('lab-hybrid-native-result')
       if (this.open) {
         Web({
-          src: 'resource://rawfile/hybrid.html?from=native&server=' + encodeURIComponent(labServer()),
+          src: 'resource://rawfile/hybrid.html?from=native&server=' + encodeURIComponent(AppStorage.get<string>('labServer') ?? ''),
           controller: this.controller
         })
           .id('lab-webview')
