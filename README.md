@@ -12,6 +12,84 @@ example used for first-run onboarding.
   (57 main cases and 8 in `tests/acceptance/`). One check in
   `tests/components.vilox.ts` uses a vision model to compare two screenshots.
 
+## Package and publish the offline example
+
+Vilox Lab releases its offline example independently from Vilox. The release
+version, tag, build, and GitHub workflow in this repository do not use the
+Vilox runtime checkout, product version, product tags, or release runner.
+
+`package-example.py` builds the complete offline example first. From that
+directory, `release-example.py` produces one self-contained archive per
+requested simulator platform. An archive contains only that platform's Lab
+app, the case, `example.json`, and a `vilox.config.ts` limited to that
+platform.
+
+```sh
+python3 package-example.py --output /path/to/lab-example
+python3 release-example.py package \
+  --example /path/to/lab-example \
+  --version 0.1.0 \
+  --output /path/to/vilox-lab-example-0.1.0
+```
+
+Omit `--platform` to package all three platforms in one release directory.
+Repeat `--platform` to select several platforms, or pass one platform for an
+independent archive:
+
+```sh
+python3 release-example.py package \
+  --example /path/to/lab-example \
+  --version 0.1.0 \
+  --platform android \
+  --output /path/to/vilox-lab-example-0.1.0-android
+```
+
+Each release directory contains:
+
+- `vilox-lab-example-VERSION-PLATFORM.tar.gz` for each selected platform.
+- `release.json`, with the independent version, `lab-vVERSION` tag, platform,
+  app ID, workspace paths, archive size, and SHA-256 digest.
+- `SHA256SUMS`, covering `release.json` and every platform archive.
+
+Verify a local or downloaded release directory, including metadata, checksums,
+archive contents, single-platform configuration, and app identity:
+
+```sh
+python3 release-example.py verify \
+  --release /path/to/vilox-lab-example-0.1.0
+```
+
+You can also check the downloaded files directly with the standard checksum
+tool and extract one platform workspace:
+
+```sh
+cd /path/to/vilox-lab-example-0.1.0
+shasum -a 256 -c SHA256SUMS
+tar -xzf vilox-lab-example-0.1.0-android.tar.gz
+```
+
+Publishing uses the GitHub CLI and the repository's own GitHub Releases. The
+target repository defaults to the checkout's `origin`. Pass
+`--repository OWNER/REPOSITORY` to override it. Use `--draft` to upload a
+draft, or omit it to publish directly:
+
+```sh
+python3 release-example.py publish \
+  --release /path/to/vilox-lab-example-0.1.0 \
+  --draft
+python3 release-example.py publish \
+  --release /path/to/vilox-lab-example-0.1.0
+```
+
+Pass `--dry-run` to run the same verification and print the target without
+creating a GitHub Release.
+
+The `Lab Release` GitHub Actions workflow runs on `ubuntu-latest` and does not
+build apps or require a self-hosted runner. After a local `--draft` upload,
+manually dispatch it with the `lab-vVERSION` tag and `publish: true` to download
+the draft assets, rerun `verify`, and publish the draft. Dispatch it with
+`publish: false` to check an existing release without changing it.
+
 ## Run cases
 
 Clone the repository and run the commands from its root.
