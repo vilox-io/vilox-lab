@@ -1,0 +1,10 @@
+{
+  "scenes": [
+    {
+      "sceneId": "default",
+      "name": "默认",
+      "selections": {}
+    }
+  ],
+  "activeSceneId": "default"
+}
