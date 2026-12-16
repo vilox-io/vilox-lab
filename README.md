@@ -1,20 +1,29 @@
 # Vilox Lab
 
-- **Studio example** — The [release workflow](../.github/workflows/release.yml)
-  packages **1 offline case** and three simulator apps.
-  The offline example does not call a model. For a
-  [source build](../README.md#build-from-source), opt in with
-  `--example-workspace DIR`, then
-  [run the example](../README.md#run-the-lab-example) in Studio's **Lab** workspace.
+[Vilox](https://github.com/vilox-io/vilox) runs the same tests on Android,
+iOS and HarmonyOS. This repository contains the three native Lab apps, a
+local test server and the acceptance suite. It also builds the small offline
+example used for first-run onboarding.
+
+- **Studio example** — One offline case checks the nickname field on a
+  simulator. Build it from this checkout with `python3 package-example.py
+  --output /path/to/new-example`.
 - **Source Lab** — This repository contains **65 cases** across 13 files
   (57 main cases and 8 in `tests/acceptance/`). One check in
   `tests/components.vilox.ts` uses a vision model to compare two screenshots.
 
 ## Run cases
 
-Clone the repository and run the commands below from `lab/`. On an Apple
-silicon Mac, use the `vilox` CLI from your [release](../README.md#install) or
-[candidate](../CONTRIBUTING.md#verify-device-behavior), Python 3.12+ and Go 1.26
+Clone the repository and run the commands from its root.
+
+```sh
+git clone https://github.com/vilox-io/vilox-lab.git
+cd vilox-lab
+```
+
+On an Apple
+silicon Mac, use the `vilox` CLI from your [release](https://github.com/vilox-io/vilox/blob/main/README.md#install) or
+[candidate](https://github.com/vilox-io/vilox/blob/main/CONTRIBUTING.md#verify-device-behavior), Python 3.12+ and Go 1.26
 for the local backend. Prepare only the tools for your target.
 
 | Target | Tools for the Lab app and device |
@@ -30,7 +39,7 @@ Android example, create and start a fresh emulator in **Android Studio → Devic
 Use its `deviceId` throughout. Both APKs use `dev.vilox.lab`, so different CI
 and local debug keys can cause `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 
-Register this `lab/` directory once as **Vilox Lab**. `run.py` requires this
+Register this checkout once as **Vilox Lab**. `run.py` requires this
 exact root. The bundled **Lab** workspace lives in a separate directory.
 `apps` selects the app IDs, [vilox.config.ts](vilox.config.ts) supplies build
 paths and `backendOrigins` allows the local control endpoint.
@@ -40,7 +49,7 @@ For an iPhone, set `ios:physical` to the bundle ID you sign for Lab.
 vilox workspace create --json "$(python3 -c '
 import json, os
 print(json.dumps({
-    "root": os.getcwd(), "name": "Vilox Lab",
+    "root": os.getcwd(), "name": "Vilox Lab", "appId": "lab",
     "apps": {
         "android": "dev.vilox.lab", "harmony": "dev.vilox.lab",
         "ios:simulator": "dev.vilox.lab", "ios:physical": "dev.vilox.lab"
@@ -91,7 +100,7 @@ vilox --workspace WORKSPACE_ID device prepare --device-id DEVICE_ID
 
 Check for `{"ok":true}`. If `ok` is false, read `reason` before continuing.
 Check `ca.status` in the device list. `needs_setup` blocks capture. With
-`unknown`, verify [trust on the device](../docs/capture-and-mock.md#ca).
+`unknown`, verify [trust on the device](https://github.com/vilox-io/vilox/blob/main/docs/capture-and-mock.md#ca).
 
 On a physical phone, prepare after signing, run `capture ca`, then trust the
 certificate manually in the platform settings.
@@ -116,11 +125,11 @@ the selected apps, starts the [backend](server/README.md) on `127.0.0.1:8787`,
 configures capture for `lab.vilox.test` and stops the backend when done.
 The Engine installs declared builds when the app is missing or the version
 differs. Repeat `--device` and `--case` in one invocation to share the backend.
-Case paths start at `lab/`.
+Case paths are relative to this repository root.
 
 ### Run all cases on three simulators
 
-From `lab/`, run all 13 files in one invocation to share the backend.
+From the repository root, run all 13 files in one invocation to share the backend.
 In Bash or Zsh, this selects 65 cases per simulator for 195 cells in total.
 
 ```bash
@@ -178,14 +187,14 @@ Connect the phone to a network that can reach the Mac's capture proxy.
 
 - **Android** uses a local signing key for the Vilox device package and Gradle's
   debug key for Lab. Install `Download/vilox-ca.crt` in Settings after `capture ca`.
-- **iPhone** needs a [signed Runner](../docs/device-signing-setup.md#part-1--ios-physical-device).
+- **iPhone** needs a [signed Runner](https://github.com/vilox-io/vilox/blob/main/docs/device-signing-setup.md#part-1--ios-physical-device).
   Run `xcodegen generate --spec app/ios/project.yml`, open `app/ios/ViloxLab.xcodeproj`
   in Xcode, then sign and install Lab with your team. `run.py` uses that
   installed app and skips the iPhone build.
   Transfer the CA from the returned `file`, install the profile and enable full trust.
-- **HarmonyOS** uses [Studio's first install](../docs/device-signing-setup.md#first-install-in-studio)
-  with DevEco's `../device/harmony/build-profile.json5` for `dev.vilox.mobile`.
-  For the Lab HAP, configure [app signing](../docs/device-signing-setup.md#signing-an-application-under-test)
+- **HarmonyOS** uses [Studio's first install](https://github.com/vilox-io/vilox/blob/main/docs/device-signing-setup.md#first-install-in-studio)
+  with DevEco's `device/harmony/build-profile.json5` from the Vilox checkout for `dev.vilox.mobile`.
+  For the Lab HAP, configure [app signing](https://github.com/vilox-io/vilox/blob/main/docs/device-signing-setup.md#signing-an-application-under-test)
   with `harmony.profiles["dev.vilox.lab"]` and its matching certificate and key.
 
 ## Build the demo apps
@@ -238,5 +247,5 @@ and `adb reverse` on emulators. If a phone ignores the global proxy, use
 temporarily uses the Mac's system proxy. Vilox drives Wi-Fi settings on iPhone
 and HarmonyOS, with `hdc rport` for HarmonyOS emulators.
 
-See [capture details](../docs/capture-and-mock.md) and the
+See [capture details](https://github.com/vilox-io/vilox/blob/main/docs/capture-and-mock.md) and the
 [Lab coverage matrix](COVERAGE.md) for the evidence each scenario checks.
