@@ -62,6 +62,7 @@ type Lab struct {
 	products           []Product
 
 	mu         sync.Mutex
+	unseenKey  string
 	requests   []*Request
 	faults     []*Fault
 	flaky      map[string]int
@@ -73,10 +74,13 @@ type Lab struct {
 	grpcCalls  int
 	accounts   map[string]map[string]*Account
 	sessions   map[string]accountSession
+
+	unseenRuns       map[string]*unseenRun
+	unseenClientNext map[string]int
 }
 
 func NewLab() *Lab {
-	l := &Lab{mux: http.NewServeMux(), instance: rand.Text()}
+	l := &Lab{mux: http.NewServeMux(), instance: rand.Text(), unseenKey: rand.Text(), unseenClientNext: map[string]int{}}
 	for i := 1; i <= 20; i++ {
 		l.products = append(l.products, Product{ID: fmt.Sprintf("p%02d", i), Name: fmt.Sprintf("Product %d", i), PriceCents: 990 + 100*(i-1)})
 	}
@@ -88,6 +92,7 @@ func NewLab() *Lab {
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
 	m.HandleFunc("POST /api/login", l.login)
 	l.registerAccounts(m)
+	l.registerUnseen(m)
 	m.HandleFunc("GET /api/items", l.items)
 	m.HandleFunc("GET /api/products", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, map[string]any{"products": l.products})
@@ -137,6 +142,8 @@ func (l *Lab) reset() {
 	l.logins, l.wsMessages, l.sseStreams, l.grpcCalls = 0, 0, 0, 0
 	l.accounts = map[string]map[string]*Account{}
 	l.sessions = map[string]accountSession{}
+	l.unseenRuns = map[string]*unseenRun{}
+	// unseenClientNext persists so consecutive runs still alternate scene variants after a reset.
 }
 
 // ServeHTTP records every non-/qa request, applies fault injection to /api

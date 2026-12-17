@@ -11,6 +11,7 @@ import {
 import { RenderScreen, ComponentsScreen, MediaScreen, StartupScreen } from './Screens3';
 import { AccountScreen, LabAccount } from './AccountScreens';
 import { ReadinessScreen } from './ReadinessScreen';
+import { UnseenScreen, sceneMenuId, sceneMenuTitle, sceneSuffix } from './UnseenScreen';
 
 // Vilox Lab for HarmonyOS. Element ids follow spec.yaml via .id(...).
 // This file: home, chrome, render delay, login, list, overlays, network.
@@ -79,6 +80,10 @@ function titleOf(route: string): string {
   if (route === 'search') { return 'Search'; }
   if (route === 'panes') { return 'Independent lists'; }
   if (route === 'readiness') { return 'Target readiness'; }
+  if (route === 'unseen') {
+    const run = AppStorage.get<string>('labRun') ?? '';
+    return run.length === 0 ? 'Scene' : sceneMenuTitle(sceneSuffix(run));
+  }
   return route;
 }
 
@@ -113,6 +118,7 @@ struct Index {
   @StorageProp('labDeepLink') deepLink: string = '';
   // Watch the sequence, not the uri, so the same link twice still navigates.
   @StorageProp('labDeepLinkSeq') @Watch('onDeepLink') deepLinkSeq: number = 0;
+  @StorageProp('labRun') labRun: string = '';
 
   aboutToAppear(): void {
     if (AppStorage.get<boolean>('labStartup') === true) {
@@ -159,6 +165,11 @@ struct Index {
             ForEach(SCREENS, (s: ScreenDef) => {
               Button(s.title).width('100%').id('lab-nav-' + s.id).onClick(() => { this.push(s.id); })
             }, (s: ScreenDef) => s.id)
+            if (this.labRun.length > 0) {
+              Button(sceneMenuTitle(sceneSuffix(this.labRun))).width('100%')
+                .id(sceneMenuId(sceneSuffix(this.labRun)))
+                .onClick(() => { this.push('unseen'); })
+            }
           }.padding(16)
         }.id('lab-home').height('100%')
       } else {
@@ -248,6 +259,8 @@ struct ScreenHost {
           OrdersScreen()
         } else if (this.route.startsWith('detail/')) {
           DetailScreen({ productId: this.route.substring(7), onPush: this.onPush })
+        } else if (this.route === 'unseen') {
+          UnseenScreen()
         } else {
           Text('Unknown screen: ' + this.route)
         }

@@ -30,6 +30,7 @@ object LabConfig {
     var renderDelay = "random"
     var run = ""
     var serverInstance = ""
+    var runRevision by mutableIntStateOf(0)
 
     fun delayMs(): Long = when (renderDelay) {
         "off" -> 0L
@@ -75,6 +76,7 @@ fun titleOf(route: String): String = SCREENS[route] ?: when {
     route == "search" -> "Search"
     route == "panes" -> "Independent lists"
     route == "readiness" -> "Target readiness"
+    route == "unseen" -> if (LabConfig.run.isEmpty()) "Scene" else sceneMenuTitle(sceneSuffix(LabConfig.run))
     else -> route
 }
 
@@ -145,7 +147,10 @@ class MainActivity : ComponentActivity() {
         i?.getStringExtra("labServer")?.let { LabConfig.server = it.trimEnd('/') }
         i?.getStringExtra("labServerInstance")?.let { LabConfig.serverInstance = it }
         i?.getStringExtra("labRenderDelay")?.let { LabConfig.renderDelay = it }
-        i?.getStringExtra("labRun")?.let { LabConfig.run = it }
+        i?.getStringExtra("labRun")?.let {
+            LabConfig.run = it
+            LabConfig.runRevision++
+        }
     }
 
     private fun applyLaunchNavigation(i: Intent?) {
@@ -179,6 +184,9 @@ fun LabApp() {
 
 @Composable
 fun Home() {
+    val unseenToken = remember(LabConfig.runRevision, LabConfig.run) {
+        if (LabConfig.run.isEmpty()) "" else sceneSuffix(LabConfig.run)
+    }
     Column(
         Modifier.fillMaxSize().testTag("lab-home").verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -186,6 +194,12 @@ fun Home() {
         Text("Vilox Lab", style = MaterialTheme.typography.headlineMedium)
         for ((id, title) in SCREENS) {
             Button(onClick = { LabState.push(id) }, Modifier.fillMaxWidth().testTag("lab-nav-$id")) { Text(title) }
+        }
+        if (unseenToken.isNotEmpty()) {
+            Button(
+                onClick = { LabState.push("unseen") },
+                Modifier.fillMaxWidth().testTag(sceneMenuId(unseenToken)),
+            ) { Text(sceneMenuTitle(unseenToken)) }
         }
     }
 }
@@ -234,6 +248,7 @@ fun ScreenContent(route: String, startupOnEntry: Boolean = false) {
         route.startsWith("detail/") -> DetailScreen(route.removePrefix("detail/"))
         route == "cart" -> CartScreen()
         route == "orders" -> OrdersScreen()
+        route == "unseen" -> UnseenScreen()
         else -> Text("Unknown screen: $route")
     }
 }

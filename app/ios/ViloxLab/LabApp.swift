@@ -44,6 +44,9 @@ func titleOf(_ route: String) -> String {
     if route == "search" { return "Search" }
     if route == "panes" { return "Independent lists" }
     if route == "readiness" { return "Target readiness" }
+    if route == "unseen" {
+        return LabConfig.run.isEmpty ? "Scene" : sceneMenuTitle(suffix: sceneSuffix(run: LabConfig.run))
+    }
     return route
 }
 
@@ -109,6 +112,8 @@ struct ViloxLabApp: App {
 
 struct Home: View {
     @EnvironmentObject var state: LabState
+    private let unseenSuffix = LabConfig.run.isEmpty ? "" : sceneSuffix(run: LabConfig.run)
+
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
@@ -118,6 +123,12 @@ struct Home: View {
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("lab-nav-\(s.id)")
+                }
+                if !unseenSuffix.isEmpty {
+                    Button(sceneMenuTitle(suffix: unseenSuffix)) { state.push("unseen") }
+                        .buttonStyle(.borderedProminent)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier(sceneMenuId(suffix: unseenSuffix))
                 }
             }
             .padding()
@@ -179,6 +190,7 @@ struct ScreenHost: View {
         case "startup": StartupScreen()
         case "cart": CartScreen()
         case "orders": OrdersScreen()
+        case "unseen": UnseenScreen()
         default:
             if route.hasPrefix("detail/") { DetailScreen(productId: String(route.dropFirst("detail/".count))) }
             else { Text("Unknown screen: \(route)") }
