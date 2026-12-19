@@ -109,7 +109,7 @@ func NewLab() *Lab {
 	m.HandleFunc("GET /api/sse", l.sse)
 	m.HandleFunc("GET /api/ws", l.websocket)
 	m.HandleFunc("POST /vilox.lab.v1.Lab/Echo", l.grpcEcho)
-	m.HandleFunc("GET /web/frame", frame)
+	l.registerWeb(m)
 	m.HandleFunc("GET /qa/state", l.state)
 	m.HandleFunc("GET /qa/orders", func(w http.ResponseWriter, r *http.Request) {
 		run := r.URL.Query().Get("run")
@@ -418,15 +418,6 @@ func (l *Lab) sse(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Fprint(w, "event: done\ndata: done\n\n")
 	_ = rc.Flush()
-}
-
-func frame(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprint(w, `<!doctype html><html><head><meta charset="utf-8"><title>Vilox Lab Frame</title></head><body>
-<button id="lab-frame-button">Frame button</button>
-<p id="lab-frame-result">Frame clicks: 0</p>
-<script>let n=0;document.getElementById('lab-frame-button').onclick=()=>{n++;document.getElementById('lab-frame-result').textContent='Frame clicks: '+n;};</script>
-</body></html>`)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

@@ -16,11 +16,9 @@ targets:
         product: LabNetworking
     sources:
       - path: ViloxLab
-      - path: ../web/hybrid.html
+      - path: ../../server/web/media/lab-poster.png
         buildPhase: resources
-      - path: ../web/lab-poster.png
-        buildPhase: resources
-      - path: ../web/lab-clip.mp4
+      - path: ../../server/web/media/lab-clip.mp4
         buildPhase: resources
     postBuildScripts:
       - name: Stamp Lab build number

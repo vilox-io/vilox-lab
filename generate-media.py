@@ -3,6 +3,10 @@
 
 Generation needs ffmpeg with libx264. App builds only consume the checked assets;
 they never download sample media or need ffmpeg. No third-party content is used.
+
+server/web/media is the canonical copy embedded by the backend and packaged by
+the platform applications. The Harmony rawfile copy exists because module
+resources must physically live inside the entry module.
 """
 import argparse
 import hashlib
@@ -14,7 +18,8 @@ import subprocess
 import zlib
 
 ROOT = Path(__file__).resolve().parent
-ASSETS = ROOT / 'app/web'
+ASSETS = ROOT / 'server/web/media'
+HARMONY_RAWFILE = ROOT / 'app/harmony/entry/src/main/resources/rawfile'
 MANIFEST = ROOT / 'media-manifest.json'
 
 
@@ -35,10 +40,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    paths = [ASSETS / 'lab-poster.png', ASSETS / 'lab-clip.mp4']
+    names = ['lab-poster.png', 'lab-clip.mp4']
+    paths = [ASSETS / name for name in names]
+    copies = paths + [HARMONY_RAWFILE / name for name in names]
     if args.check:
         manifest = json.loads(MANIFEST.read_text())
-        for path in paths:
+        for path in copies:
             actual = hashlib.sha256(path.read_bytes()).hexdigest()
             if manifest['assets'][path.name]['sha256'] != actual:
                 raise SystemExit('Lab media fixture changed: ' + path.name)
@@ -54,6 +61,9 @@ def main():
                     '-profile:v', 'baseline', '-pix_fmt', 'yuv420p', '-crf', '32', '-threads', '1',
                     '-fflags', '+bitexact', '-flags:v', '+bitexact', '-map_metadata', '-1',
                     '-movflags', '+faststart', str(paths[1])], check=True)
+    # Harmony rawfile resources must physically live inside the entry module.
+    for name in names:
+        shutil.copy2(ASSETS / name, HARMONY_RAWFILE / name)
     manifest = {'source': 'generated geometric PNG and ffmpeg lavfi testsrc2; no external media',
                 'video': {'codec': 'H.264 Baseline', 'width': 192, 'height': 120,
                           'fps': 24, 'seconds': 20, 'audio': False},

@@ -14,7 +14,8 @@ canvas, img, video { display: block; width: 192px; height: 120px; margin: 8px 0;
 </style>
 </head>
 <body>
-<!-- Shared by all Lab platforms. Query: from=<origin>&server=<lab server base URL>. -->
+<!-- Shared by all Lab platforms and served by the Lab backend. Query: from=<origin>.
+     The optional server=<lab server base URL> override is retained for older fixture builds. -->
 <p id="lab-web-origin"></p>
 <input id="lab-web-name" placeholder="Name" aria-label="Name">
 <button id="lab-web-submit">Submit</button>
@@ -59,8 +60,8 @@ document.getElementById('lab-web-navigate').onclick = () => {
   location.assign(next.href);
 };
 document.getElementById('lab-web-origin').textContent = 'Opened from: ' + (q.get('from') || 'unknown');
-const server = q.get('server');
-if (server) document.getElementById('lab-web-frame').src = server.replace(/\/$/, '') + '/web/frame';
+const server = q.get('server') || location.origin;
+document.getElementById('lab-web-frame').src = server.replace(/\/$/, '') + '/web/frame';
 document.getElementById('lab-web-submit').onclick = () => {
   document.getElementById('lab-web-result').textContent = 'Hello, ' + document.getElementById('lab-web-name').value;
 };

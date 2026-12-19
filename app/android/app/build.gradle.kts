@@ -16,8 +16,9 @@ android {
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }
-    // hybrid.html is shared by all Lab platforms.
-    sourceSets["main"].assets.srcDir("../../web")
+    // Native media fixtures shared by all Lab platforms. The hybrid document is
+    // served by the Lab backend and is deliberately not packaged.
+    sourceSets["main"].assets.srcDir("../../../server/web/media")
 }
 androidComponents {
     onVariants { variant ->

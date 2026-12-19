@@ -265,10 +265,9 @@ struct LabWebView: UIViewRepresentable {
         let web = WKWebView(frame: .zero, configuration: configuration)
         if #available(iOS 16.4, *) { web.isInspectable = true }
         web.navigationDelegate = context.coordinator
-        if let file = Bundle.main.url(forResource: "hybrid", withExtension: "html"),
-           var parts = URLComponents(url: file, resolvingAgainstBaseURL: false) {
-            parts.queryItems = [URLQueryItem(name: "from", value: "native"), URLQueryItem(name: "server", value: LabConfig.server)]
-            if let url = parts.url { web.loadFileURL(url, allowingReadAccessTo: file.deletingLastPathComponent()) }
+        if var parts = URLComponents(string: LabConfig.server + "/web/hybrid") {
+            parts.queryItems = [URLQueryItem(name: "from", value: "native")]
+            if let url = parts.url { web.load(URLRequest(url: url)) }
         }
         return web
     }

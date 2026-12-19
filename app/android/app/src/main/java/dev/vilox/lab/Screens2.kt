@@ -1,7 +1,6 @@
 package dev.vilox.lab
 
 import android.annotation.SuppressLint
-import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -50,7 +49,7 @@ fun HybridScreen() {
         }
         Text(if (fromWeb == null) "From web: none" else "From web: $fromWeb", Modifier.id("lab-hybrid-native-result"))
         if (open) {
-            val url = "file:///android_asset/hybrid.html?from=native&server=" + Uri.encode(LabConfig.server)
+            val url = LabConfig.server + "/web/hybrid?from=native"
             AndroidView(
                 factory = { ctx ->
                     // Load the provider only when this screen creates a WebView.
@@ -59,8 +58,6 @@ fun HybridScreen() {
                         id("lab-webview")
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        @Suppress("DEPRECATION")
-                        settings.allowFileAccessFromFileURLs = true
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                 if (request.url.scheme != "viloxlab") return false

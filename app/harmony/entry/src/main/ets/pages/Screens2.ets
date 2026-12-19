@@ -272,7 +272,7 @@ export struct HybridScreen {
       Text('From web: ' + (this.fromWeb.length > 0 ? this.fromWeb : 'none')).id('lab-hybrid-native-result')
       if (this.open) {
         Web({
-          src: 'resource://rawfile/hybrid.html?from=native&server=' + encodeURIComponent(AppStorage.get<string>('labServer') ?? ''),
+          src: (AppStorage.get<string>('labServer') ?? '') + '/web/hybrid?from=native',
           controller: this.controller
         })
           .id('lab-webview')

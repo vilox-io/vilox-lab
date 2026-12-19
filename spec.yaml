@@ -303,7 +303,7 @@ screens:
   hybrid:
     title: Hybrid
     elements:
-      - { id: lab-hybrid-open-web, kind: button, text: "Open web page", behaviour: "Shows lab-webview loading the bundled hybrid.html?from=native&server={labServer}." }
+      - { id: lab-hybrid-open-web, kind: button, text: "Open web page", behaviour: "Shows lab-webview loading {labServer}/web/hybrid?from=native from the Lab backend." }
       - { id: lab-hybrid-close-web, kind: button, text: "Close web page", behaviour: Closes the web surface without replacing the native context. }
       - { id: lab-hybrid-note, kind: input, label: "Native note", behaviour: Native context state retained while the web surface is open and on return. }
       - { id: lab-hybrid-counter, kind: button, text: "Native taps: {n}" }
@@ -322,7 +322,7 @@ screens:
         - { selector: "#lab-web-disabled-count", text: "Disabled taps: {n}" }
         - { selector: "#lab-web-generation", text: "Document: initial | Document: next" }
         - { selector: "#lab-web-navigate", kind: button, behaviour: Reloads a new document at generation=next; old bindings must be rejected and the new form starts empty. }
-        - { selector: "#lab-web-frame", kind: iframe, behaviour: "src = {server}/web/frame (cross-origin to the page)." }
+        - { selector: "#lab-web-frame", kind: iframe, behaviour: "src = {server}/web/frame (same Lab backend origin as the page)." }
         - { selector: "#lab-frame-button", frame: "#lab-web-frame", kind: button, text: "Frame button" }
         - { selector: "#lab-frame-result", frame: "#lab-web-frame", text: "Frame clicks: {n}" }
         - { selector: "#lab-web-to-native", kind: link, text: "Back to native", behaviour: "href viloxlab://screen/hybrid?from=web" }
@@ -458,7 +458,8 @@ server:
     - "GET  /api/sse?count=&intervalMs= -> text/event-stream, events tick-1..tick-{count}, then event: done"
     - "GET  /api/ws -> WebSocket (RFC 6455). Text frames are echoed as echo:{text}. Ping -> pong. Close -> close."
     - "POST /vilox.lab.v1.Lab/Echo -> gRPC unary. Cleartext endpoints use h2c; HTTPS endpoints use HTTP/2 over TLS with platform system/user trust. EchoRequest{string message=1} -> EchoReply{string message=1; int64 count=2}"
-    - "GET  /web/frame -> HTML for the cross-origin iframe"
+    - "GET  /web/hybrid -> hybrid document; GET /web/lab-poster.png and /web/lab-clip.mp4 serve its media fixtures"
+    - "GET  /web/frame -> HTML for the iframe embedded by the hybrid document"
   faultInjection:
     query: "Any /api request accepts ?labDelay=ms, ?labStatus=code, ?labDrop=1."
     rules: "POST /qa/faults {path, delayMs, status, drop, times} adds a rule matched by exact path; times 0 = unlimited. DELETE /qa/faults clears."

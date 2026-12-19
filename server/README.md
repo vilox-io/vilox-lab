@@ -24,6 +24,12 @@ workspace and registers the backend CA there. The host control requests use
 the control listener directly. Device App traffic goes through its system
 proxy to Vilox.
 
+The backend also owns and serves the hybrid WebView fixture. `GET /web/hybrid`
+returns the embedded document, `GET /web/lab-poster.png` and
+`GET /web/lab-clip.mp4` return its media, and `GET /web/frame` returns the
+iframe document. Because the page and frame share the backend origin, the
+WebView document has the HTTP origin required by workspace data-scope checks.
+
 The material directory contains `authority.pem` (the CA and its private key,
 owner-only) and `ca.pem` (the public CA used by Engine for upstream validation).
 The backend reuses this CA on restart, issues the server leaf in memory, and
