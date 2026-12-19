@@ -65,7 +65,7 @@ func serveOrdinary(ctx context.Context, lab *Lab, addresses []string, cert, key 
 		return err
 	}
 	defer func() { err = errors.Join(err, closeListeners(listeners)) }()
-	var certificate *tls.Certificate
+	var secureTLS *tls.Config
 	plain, secure := listeners, []*ownedListener(nil)
 	if cert != "" {
 		var pair tls.Certificate
@@ -73,9 +73,9 @@ func serveOrdinary(ctx context.Context, lab *Lab, addresses []string, cert, key 
 		if err != nil {
 			return err
 		}
-		certificate, plain, secure = &pair, nil, listeners
+		secureTLS, plain, secure = &tls.Config{Certificates: []tls.Certificate{pair}}, nil, listeners
 	}
-	return serveListeners(ctx, lab, plain, secure, certificate, nil, nil, func() error {
+	return serveListeners(ctx, lab, plain, secure, secureTLS, nil, nil, func() error {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{"instance": lab.instance})
 	})
 }

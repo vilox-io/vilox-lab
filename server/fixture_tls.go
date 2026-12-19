@@ -16,10 +16,16 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
 const fixtureHost = "lab.vilox.test"
+
+// Generated leaves stay valid for 24 hours. A handoff within this window of
+// expiry counts as nearly expired and rotates the leaf inside the handshake
+// instead of waiting for clients to fail against expired material.
+const fixtureLeafRenewal = time.Hour
 
 func serveFixture(ctx context.Context, lab *Lab, directory, httpPort, tlsPort string) (err error) {
 	open := func(port string) ([]*ownedListener, string, error) {
@@ -49,23 +55,74 @@ func serveFixture(ctx context.Context, lab *Lab, directory, httpPort, tlsPort st
 	if err != nil {
 		return err
 	}
-	certificate, err := fixtureLeaf(&authority)
+	certificate, err := newLeafRotation(&authority)
 	if err != nil {
 		return err
 	}
-	untrustedCertificate, err := fixtureLeaf(nil)
+	untrustedCertificate, err := newLeafRotation(nil)
 	if err != nil {
 		return err
 	}
 	lab.deviceOrigin = "https://" + net.JoinHostPort(fixtureHost, tlsPort)
 	lab.untrustedTLSOrigin = "https://" + net.JoinHostPort(fixtureHost, untrustedPort)
-	return serveListeners(ctx, lab, plain, secure, &certificate, untrusted, &untrustedCertificate, func() error {
+	return serveListeners(ctx, lab, plain, secure, certificate.tlsConfig(), untrusted, untrustedCertificate.tlsConfig(), func() error {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{
 			"deviceOrigin":  lab.deviceOrigin,
 			"controlOrigin": "http://" + net.JoinHostPort("127.0.0.1", httpPort),
 			"upstreamCA":    caPath,
 		})
 	})
+}
+
+// leafRotation serves one in-memory leaf per TLS handshake and regenerates it
+// once its remaining lifetime falls inside fixtureLeafRenewal. Generation
+// failures reject that handshake rather than silently serving expired
+// material. A nil authority keeps the leaf self-signed, so the untrusted
+// listener stays untrusted no matter how often its leaf rotates.
+type leafRotation struct {
+	authority *tls.Certificate
+	mu        sync.Mutex
+	current   tls.Certificate
+}
+
+func newLeafRotation(authority *tls.Certificate) (*leafRotation, error) {
+	rotation := &leafRotation{authority: authority}
+	if err := rotation.renew(); err != nil {
+		return nil, err
+	}
+	return rotation, nil
+}
+
+func (r *leafRotation) tlsConfig() *tls.Config {
+	return &tls.Config{GetCertificate: r.getCertificate}
+}
+
+func (r *leafRotation) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if time.Until(r.current.Leaf.NotAfter) < fixtureLeafRenewal {
+		if err := r.renew(); err != nil {
+			return nil, err
+		}
+	}
+	certificate := r.current
+	return &certificate, nil
+}
+
+func (r *leafRotation) renew() error {
+	certificate, err := fixtureLeaf(r.authority)
+	if err != nil {
+		return err
+	}
+	// The signing template lacks the parsed fields (PublicKey, Raw*)
+	// that signature-scheme selection and expiry arithmetic rely on.
+	// Parse the issued DER once per rotation; at most once per 23 hours.
+	certificate.Leaf, err = x509.ParseCertificate(certificate.Certificate[0])
+	if err != nil {
+		return err
+	}
+	r.current = certificate
+	return nil
 }
 
 func fixtureAuthority(directory string) (tls.Certificate, string, error) {

@@ -192,7 +192,7 @@ func closeListeners(listeners []*ownedListener) error {
 	return err
 }
 
-func serveListeners(ctx context.Context, lab *Lab, plain, secure []*ownedListener, certificate *tls.Certificate, untrusted []*ownedListener, untrustedCertificate *tls.Certificate, publish func() error) (err error) {
+func serveListeners(ctx context.Context, lab *Lab, plain, secure []*ownedListener, secureTLS *tls.Config, untrusted []*ownedListener, untrustedTLS *tls.Config, publish func() error) (err error) {
 	results := make(chan error, len(plain)+len(secure)+len(untrusted))
 	servers := make([]*http.Server, 0, cap(results))
 	received := 0
@@ -216,13 +216,13 @@ func serveListeners(ctx context.Context, lab *Lab, plain, secure []*ownedListene
 	}
 	for _, listener := range secure {
 		server := newServer("", lab)
-		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{*certificate}}
+		server.TLSConfig = secureTLS.Clone()
 		servers = append(servers, server)
 		go func() { results <- server.ServeTLS(listener, "", "") }()
 	}
 	for _, listener := range untrusted {
 		server := newServer("", lab)
-		server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{*untrustedCertificate}}
+		server.TLSConfig = untrustedTLS.Clone()
 		servers = append(servers, server)
 		go func() { results <- server.ServeTLS(listener, "", "") }()
 	}
