@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const lab = dirname(fileURLToPath(import.meta.url));
 if (process.argv.length !== 3) {
@@ -15,7 +15,18 @@ if (process.argv.length !== 3) {
 }
 const worker = join(resolve(process.argv[2]), 'worker');
 const requireWorker = createRequire(join(worker, 'package.json'));
-const entries = ['forms.vilox.ts', 'ui.vilox.ts', 'readiness.vilox.ts', 'network.vilox.ts', 'hybrid.vilox.ts', 'lifecycle.vilox.ts', 'shop.vilox.ts', 'account.vilox.ts', 'network-variants.vilox.ts', 'components.vilox.ts'];
+// Enumerate the same tracked case files as packaging/acceptance.py collect,
+// rooted at the Lab checkout so testIds match the acceptance inventory.
+const gitEntries = (options) => execFileSync('git', ['-C', lab, 'ls-files', '-z', ...options, '--', 'tests/*.vilox.ts'], { encoding: 'utf8' })
+  .split('\u0000').filter(Boolean).sort();
+const untracked = gitEntries(['--others']);
+if (untracked.length) {
+  throw new Error('LAB_UNTRACKED_CASES: ' + untracked.join(', '));
+}
+const entries = gitEntries([]);
+if (!entries.length) {
+  throw new Error('LAB_CASES_EMPTY');
+}
 const preparation = {
   hostOrigin: 'http://lab-host.invalid',
   serverInstance: 'local-collection-instance',
@@ -29,13 +40,13 @@ const preparation = {
 const workspace = {
   apps: { android: 'dev.vilox.lab', ios: 'dev.vilox.lab', harmony: 'dev.vilox.lab' },
   allowedApps: {},
-  backendOrigins: [preparation.hostOrigin, preparation.devices['device-b'].hostOrigin],
+  backendOrigins: [preparation.hostOrigin],
 };
 
 function typecheck() {
   const ts = requireWorker('typescript');
   const program = ts.createProgram({
-    rootNames: [...entries, 'lab.ts', 'vilox.config.ts', 'author-api.typecheck.ts'].map(name => join(lab, 'tests', name)),
+    rootNames: [...entries, 'tests/lab.ts', 'tests/vilox.config.ts', 'tests/author-api.typecheck.ts'].map(name => join(lab, name)),
     options: {
       strict: true, noEmit: true,
       target: ts.ScriptTarget.ES2023,
@@ -62,7 +73,7 @@ async function collect(directory) {
   const input = join(directory, 'collect-input.json');
   const output = join(directory, 'snapshot.json');
   await writeFile(input, JSON.stringify({
-    root: join(lab, 'tests'), entryPoints: entries,
+    root: lab, entryPoints: entries,
     config: { labPreparation: preparation, workspaceSnapshot: workspace },
   }));
   // Do not inherit any Engine socket/token or preload options from the host.
@@ -97,7 +108,12 @@ async function collect(directory) {
   assert.equal(new Set(snapshot.manifest.map(test => test.testId)).size, snapshot.manifest.length,
     'each collected Lab case must have a unique test ID');
   for (const test of snapshot.manifest) {
-    assert.equal(test.options.platforms, undefined, 'Lab cases may not silently exclude a platform: ' + test.title);
+    // Acceptance cases that extend runtimeKinds to physical must declare the
+    // full platform set explicitly; a subset declaration is still an exclusion.
+    if (test.options.platforms !== undefined) {
+      assert.deepEqual([...test.options.platforms].sort(), ['android', 'harmony', 'ios'],
+        'Lab cases may not silently exclude a platform: ' + test.title);
+    }
   }
   return snapshot;
 }
