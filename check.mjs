@@ -143,7 +143,7 @@ async function preparationChecks(directory) {
       },
       backend: { get: async (path, options) => {
         backendCalls.push({ path, options });
-        assert.deepEqual(options, { origin: 'http://127.0.0.1:8787' }, 'Lab must query preparation from the host origin');
+        assert.equal(options, undefined, 'Lab backend requests must rely on the workspace-unique registered origin, never a caller-specified one');
         if (path.startsWith('/qa/state?run=')) return { counts: {}, requests: [], logins: 0, orders: [], wsMessages: 0, sseStreams: 0, grpcCalls: 0 };
         assert.equal(path, '/qa/preparation');
         return { instance: 'lab-instance', deviceOrigin: 'https://lab.vilox.test:9443',
@@ -164,7 +164,7 @@ async function preparationChecks(directory) {
     const context = fixture(platform);
     const args = await launchArguments(context, 'local-run');
     assert.deepEqual(context.backendCalls, [{
-      path: '/qa/preparation', options: { origin: 'http://127.0.0.1:8787' },
+      path: '/qa/preparation', options: undefined,
     }]);
     assert.deepEqual(args, androidArguments);
     assert.equal('labProxy' in args, false);
@@ -174,9 +174,9 @@ async function preparationChecks(directory) {
   const stateContext = fixture('android');
   await backendState(stateContext, 'state-run');
   assert.deepEqual(stateContext.backendCalls, [{
-    path: '/qa/state?run=state-run', options: { origin: 'http://127.0.0.1:8787' },
+    path: '/qa/state?run=state-run', options: undefined,
   }]);
-  checks.push('backendState uses the host origin');
+  checks.push('backendState relies on the workspace-unique registered origin');
   const context = fixture('android');
   const run = await open(context, 'home', { renderDelay: 'off' });
   assert.deepEqual(context.events, [
@@ -184,7 +184,7 @@ async function preparationChecks(directory) {
     { type: 'launch', options: { arguments: { ...androidArguments, labRun: run } } },
   ]);
   assert.deepEqual(context.backendCalls, [{
-    path: '/qa/preparation', options: { origin: 'http://127.0.0.1:8787' },
+    path: '/qa/preparation', options: undefined,
   }]);
   checks.push('open terminates then launches with the new preparation arguments');
   return checks;

@@ -1,5 +1,5 @@
 import { fixture, type TestContext } from '@vilox/test';
-import { backendOrigin, id, open } from './lab';
+import { id, open } from './lab';
 
 export interface Account {
   username: string;
@@ -17,13 +17,13 @@ const path = (run: string, username: string) => '/qa/accounts/' + encodeURICompo
   '?run=' + encodeURIComponent(run);
 
 export const createAccount = (context: TestContext, run: string, account: Account) =>
-  context.backend.post('/qa/accounts', { run, ...account }, { origin: backendOrigin(context) });
+  context.backend.post('/qa/accounts', { run, ...account });
 
 export const accountState = (context: TestContext, run: string, username: string) =>
-  context.backend.get<AccountState>(path(run, username), { origin: backendOrigin(context) });
+  context.backend.get<AccountState>(path(run, username));
 
 export async function removeAccount(context: TestContext, run: string, username: string) {
-  await context.backend.delete(path(run, username), { origin: backendOrigin(context) });
+  await context.backend.delete(path(run, username));
   if ((await accountState(context, run, username)).exists) throw new Error('LAB_ACCOUNT_CLEANUP_UNCONFIRMED');
 }
 
