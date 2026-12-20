@@ -40,7 +40,11 @@ export default class EntryAbility extends UIAbility {
     // This launch owns the setting; an absent/off argument clears an earlier on.
     AppStorage.setOrCreate<boolean>('labStartup', startup === 'on');
     if (typeof server === 'string') { AppStorage.setOrCreate<string>('labServer', server.replace(/\/+$/, '')); }
-    AppStorage.setOrCreate<string>('labWebServer', typeof webServer === 'string' ? webServer.replace(/\/+$/, '') : '');
+    if (typeof run === 'string' || typeof server === 'string') {
+      // Only a launch carrying a new configuration owns the optional parent origin.
+      // A bare resume want keeps the stored value instead of clearing it.
+      AppStorage.setOrCreate<string>('labWebServer', typeof webServer === 'string' ? webServer.replace(/\/+$/, '') : '');
+    }
     if (typeof instance === 'string') { AppStorage.setOrCreate<string>('labServerInstance', instance); }
     if (typeof delay === 'string') { AppStorage.setOrCreate<string>('labRenderDelay', delay); }
     if (typeof run === 'string') { AppStorage.setOrCreate<string>('labRun', run); }

@@ -146,7 +146,12 @@ class MainActivity : ComponentActivity() {
 
     private fun readConfig(i: Intent?) {
         i?.getStringExtra("labServer")?.let { LabConfig.server = it.trimEnd('/') }
-        LabConfig.webServer = i?.getStringExtra("labWebServer")?.trimEnd('/') ?: ""
+        // labWebServer is optional per launch. A bare resume intent carries no lab
+        // arguments and must keep the running configuration, while any intent that
+        // identifies a new run or server is authoritative and resets it explicitly.
+        if (i?.hasExtra("labRun") == true || i?.hasExtra("labServer") == true) {
+            LabConfig.webServer = i.getStringExtra("labWebServer")?.trimEnd('/') ?: ""
+        }
         i?.getStringExtra("labServerInstance")?.let { LabConfig.serverInstance = it }
         i?.getStringExtra("labRenderDelay")?.let { LabConfig.renderDelay = it }
         i?.getStringExtra("labRun")?.let {
