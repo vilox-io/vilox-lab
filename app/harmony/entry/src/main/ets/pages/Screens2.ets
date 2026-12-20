@@ -237,6 +237,14 @@ export struct KeyboardScreen {
 
 // ---- hybrid --------------------------------------------------------------
 
+function hybridWebURL(): string {
+  const server = AppStorage.get<string>('labServer') ?? '';
+  const webServer = AppStorage.get<string>('labWebServer') ?? '';
+  const parentServer = webServer.length > 0 ? webServer : server;
+  const frameServer = webServer.length > 0 ? '&server=' + encodeURIComponent(server) : '';
+  return parentServer + '/web/hybrid?from=native' + frameServer;
+}
+
 @Component
 export struct HybridScreen {
   @State open: boolean = false;
@@ -272,7 +280,7 @@ export struct HybridScreen {
       Text('From web: ' + (this.fromWeb.length > 0 ? this.fromWeb : 'none')).id('lab-hybrid-native-result')
       if (this.open) {
         Web({
-          src: (AppStorage.get<string>('labServer') ?? '') + '/web/hybrid?from=native',
+          src: hybridWebURL(),
           controller: this.controller
         })
           .id('lab-webview')

@@ -27,6 +27,7 @@ import kotlin.random.Random
 /** Launch arguments (spec.yaml app.launchArguments), delivered as string intent extras. */
 object LabConfig {
     var server = ""
+    var webServer = ""
     var renderDelay = "random"
     var run = ""
     var serverInstance = ""
@@ -145,6 +146,7 @@ class MainActivity : ComponentActivity() {
 
     private fun readConfig(i: Intent?) {
         i?.getStringExtra("labServer")?.let { LabConfig.server = it.trimEnd('/') }
+        LabConfig.webServer = i?.getStringExtra("labWebServer")?.trimEnd('/') ?: ""
         i?.getStringExtra("labServerInstance")?.let { LabConfig.serverInstance = it }
         i?.getStringExtra("labRenderDelay")?.let { LabConfig.renderDelay = it }
         i?.getStringExtra("labRun")?.let {

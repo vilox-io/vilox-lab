@@ -58,6 +58,7 @@ type Lab struct {
 	mux                *http.ServeMux
 	instance           string
 	deviceOrigin       string
+	webOrigin          string
 	untrustedTLSOrigin string
 	products           []Product
 
@@ -87,7 +88,8 @@ func NewLab() *Lab {
 	l.reset()
 	m := l.mux
 	m.HandleFunc("GET /qa/preparation", func(w http.ResponseWriter, request *http.Request) {
-		writeJSON(w, 200, map[string]string{"instance": l.instance, "deviceOrigin": l.deviceOrigin, "untrustedTlsOrigin": l.untrustedTLSOrigin})
+		writeJSON(w, 200, map[string]string{"instance": l.instance, "deviceOrigin": l.deviceOrigin,
+			"webOrigin": l.webOrigin, "untrustedTlsOrigin": l.untrustedTLSOrigin})
 	})
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]bool{"ok": true}) })
 	m.HandleFunc("POST /api/login", l.login)

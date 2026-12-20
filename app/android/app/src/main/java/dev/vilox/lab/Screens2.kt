@@ -1,6 +1,7 @@
 package dev.vilox.lab
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -49,7 +50,11 @@ fun HybridScreen() {
         }
         Text(if (fromWeb == null) "From web: none" else "From web: $fromWeb", Modifier.id("lab-hybrid-native-result"))
         if (open) {
-            val url = LabConfig.server + "/web/hybrid?from=native"
+            val parentServer = LabConfig.webServer.ifEmpty { LabConfig.server }
+            val page = Uri.parse("$parentServer/web/hybrid").buildUpon()
+                .appendQueryParameter("from", "native")
+            if (LabConfig.webServer.isNotEmpty()) page.appendQueryParameter("server", LabConfig.server)
+            val url = page.build().toString()
             AndroidView(
                 factory = { ctx ->
                     // Load the provider only when this screen creates a WebView.

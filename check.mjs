@@ -163,7 +163,7 @@ async function preparationChecks(directory) {
         if (path.startsWith('/qa/state?run=')) return { counts: {}, requests: [], logins: 0, orders: [], wsMessages: 0, sseStreams: 0, grpcCalls: 0 };
         assert.equal(path, '/qa/preparation');
         return { instance: 'lab-instance', deviceOrigin: 'https://lab.vilox.test:9443',
-          untrustedTlsOrigin: 'https://lab.vilox.test:9444' };
+          webOrigin: 'http://lab.vilox.test:8787', untrustedTlsOrigin: 'https://lab.vilox.test:9444' };
       } },
       app: {
         terminate: async () => { events.push({ type: 'terminate' }); },
@@ -176,6 +176,7 @@ async function preparationChecks(directory) {
     labServer: 'https://lab.vilox.test:9443', labServerInstance: 'lab-instance', labRenderDelay: 'off',
     labRun: 'local-run', labStartup: 'off',
   };
+  const crossOriginArguments = { ...androidArguments, labWebServer: 'http://lab.vilox.test:8787' };
   for (const platform of ['android', 'ios', 'harmony']) {
     const context = fixture(platform);
     const args = await launchArguments(context, 'local-run');
@@ -186,6 +187,11 @@ async function preparationChecks(directory) {
     assert.equal('labProxy' in args, false);
     assert.equal('labFixtureTLS' in args, false);
     checks.push(platform + ' launch arguments carry only the shared Lab endpoint');
+
+    const crossOriginContext = fixture(platform);
+    const crossOriginArgs = await launchArguments(crossOriginContext, 'cross-origin-run', 'off', true);
+    assert.deepEqual(crossOriginArgs, { ...crossOriginArguments, labRun: 'cross-origin-run' });
+    checks.push(platform + ' enables the HTTP parent only for explicit cross-origin cases');
   }
   const stateContext = fixture('android');
   await backendState(stateContext, 'state-run');
@@ -203,6 +209,14 @@ async function preparationChecks(directory) {
     path: '/qa/preparation', options: undefined,
   }]);
   checks.push('open terminates then launches with the new preparation arguments');
+
+  const crossOriginContext = fixture('android');
+  const crossOriginRun = await open(crossOriginContext, 'hybrid', { renderDelay: 'off', crossOrigin: true });
+  assert.deepEqual(crossOriginContext.events, [
+    { type: 'terminate' },
+    { type: 'launch', options: { arguments: { ...crossOriginArguments, labRun: crossOriginRun } } },
+  ]);
+  checks.push('open forwards the explicit cross-origin setting to app launch');
   return checks;
 }
 

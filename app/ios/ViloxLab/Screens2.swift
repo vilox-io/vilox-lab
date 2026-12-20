@@ -265,8 +265,13 @@ struct LabWebView: UIViewRepresentable {
         let web = WKWebView(frame: .zero, configuration: configuration)
         if #available(iOS 16.4, *) { web.isInspectable = true }
         web.navigationDelegate = context.coordinator
-        if var parts = URLComponents(string: LabConfig.server + "/web/hybrid") {
-            parts.queryItems = [URLQueryItem(name: "from", value: "native")]
+        let parentServer = LabConfig.webServer.isEmpty ? LabConfig.server : LabConfig.webServer
+        if var parts = URLComponents(string: parentServer + "/web/hybrid") {
+            var queryItems = [URLQueryItem(name: "from", value: "native")]
+            if !LabConfig.webServer.isEmpty {
+                queryItems.append(URLQueryItem(name: "server", value: LabConfig.server))
+            }
+            parts.queryItems = queryItems
             if let url = parts.url { web.load(URLRequest(url: url)) }
         }
         return web

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"embed"
+	"encoding/json"
 	"io"
 	"net/http"
 	"time"
@@ -28,7 +29,7 @@ func (l *Lab) registerWeb(m *http.ServeMux) {
 	for route, asset := range webAssets {
 		m.HandleFunc("GET "+route, serveWebAsset(asset.path, asset.contentType))
 	}
-	m.HandleFunc("GET /web/frame", frame)
+	m.HandleFunc("GET /web/frame", l.frame)
 }
 
 func serveWebAsset(path, contentType string) http.HandlerFunc {
@@ -46,12 +47,18 @@ func serveWebAsset(path, contentType string) http.HandlerFunc {
 	}
 }
 
-func frame(w http.ResponseWriter, _ *http.Request) {
+func (l *Lab) frame(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
+	parentOrigin, _ := json.Marshal(l.webOrigin)
 	_, _ = io.WriteString(w, `<!doctype html><html><head><meta charset="utf-8"><title>Vilox Lab Frame</title></head><body>
 <button id="lab-frame-button">Frame button</button>
 <p id="lab-frame-result">Frame clicks: 0</p>
-<script>let n=0;document.getElementById('lab-frame-button').onclick=()=>{n++;document.getElementById('lab-frame-result').textContent='Frame clicks: '+n;};</script>
+<script>
+let n=0;
+document.getElementById('lab-frame-button').onclick=()=>{n++;document.getElementById('lab-frame-result').textContent='Frame clicks: '+n;};
+const parentOrigin=`+string(parentOrigin)+`;
+if(parentOrigin)parent.postMessage({type:'lab-frame-ready'},parentOrigin);
+</script>
 </body></html>`)
 }

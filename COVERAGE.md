@@ -13,7 +13,7 @@ Lab 是 Vilox 的独立验收靶场。`spec.yaml` 定义三端共用的
 | `forms.vilox.ts` | Unicode/UTF-16 输入、长度限制、标点改写、登录校验、占位值与追加、焦点/启用/几何、勾选状态 |
 | `ui.vilox.ts` | 虚拟长列表、嵌套滚动、下拉刷新、双容器独立滚动、动画、临时遮挡、弹层、重名定位、拖拽、捏合、长按/双击、键盘、随机渲染延迟 |
 | `readiness.vilox.ts` | 无关持续动画、移动目标、延迟启用、临时遮挡下的真实命中与提前命中计数 |
-| `hybrid.vilox.ts` | DOM 禁用拒绝、旧文档/旧 URL 绑定、导航后重新绑定、跨域 iframe、Shadow DOM、Canvas、Tab、返回原生 |
+| `hybrid.vilox.ts` | DOM 禁用拒绝、旧文档/旧 URL 绑定、导航后重新绑定、以 MessageEvent.origin 实证的跨源 iframe、Shadow DOM、Canvas、Tab、返回原生 |
 | `network.vilox.ts` | REST、WebSocket、SSE、HTTP/2、gRPC 完整状态、慢响应、故障与重试、断连 |
 | `network-variants.vilox.ts` | Mock 替换、有限响应序列、字段变体、旧内容清理、临时 Mock 与独立尝试隔离 |
 | `account.vilox.ts` | 账号创建/登录/退出、Unicode 搜索、空结果、令牌切换与失败清理 |

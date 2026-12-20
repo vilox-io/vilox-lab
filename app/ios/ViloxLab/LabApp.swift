@@ -11,6 +11,11 @@ enum LabConfig {
         while s.hasSuffix("/") { s.removeLast() }
         return s
     }()
+    static let webServer: String = {
+        var s = value("labWebServer") ?? ""
+        while s.hasSuffix("/") { s.removeLast() }
+        return s
+    }()
     static let renderDelay = value("labRenderDelay") ?? "random"
     static let startup = value("labStartup") == "on"
     static let run = value("labRun") ?? ""

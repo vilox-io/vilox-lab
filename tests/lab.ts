@@ -6,6 +6,7 @@ import { type TestContext } from '@vilox/test';
 interface LabPreparation {
   instance: string;
   deviceOrigin: string;
+  webOrigin?: string;
   untrustedTlsOrigin: string;
 }
 
@@ -17,15 +18,19 @@ export const id = (context: TestContext, value: string) => context.ui.locator({ 
 export const deviceBackendURL = async (context: TestContext, path: string) =>
   new URL(path, (await labPreparation(context)).deviceOrigin).href;
 
-export async function launchArguments(context: TestContext, run: string, renderDelay = 'off') {
+export async function launchArguments(context: TestContext, run: string, renderDelay = 'off', crossOrigin = false) {
   const prep = await labPreparation(context);
-  return { labServer: prep.deviceOrigin, labServerInstance: prep.instance,
+  const args = { labServer: prep.deviceOrigin, labServerInstance: prep.instance,
     labRenderDelay: renderDelay, labRun: run, labStartup: 'off' };
+  if (!crossOrigin) return args;
+  if (!prep.webOrigin) throw new Error('LAB_PREPARATION_WEB_ORIGIN_REQUIRED');
+  return { ...args, labWebServer: prep.webOrigin };
 }
 
-export async function open(context: TestContext, screen: string, options: { renderDelay?: string } = {}): Promise<string> {
+export async function open(context: TestContext, screen: string,
+                           options: { renderDelay?: string; crossOrigin?: boolean } = {}): Promise<string> {
   const run = randomUUID();
-  const args = await launchArguments(context, run, options.renderDelay ?? 'random');
+  const args = await launchArguments(context, run, options.renderDelay ?? 'random', options.crossOrigin === true);
   await context.app.terminate();
   await context.app.launch({ arguments: args });
   if (screen !== 'home') {

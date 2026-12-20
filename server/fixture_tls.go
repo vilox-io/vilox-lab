@@ -63,11 +63,13 @@ func serveFixture(ctx context.Context, lab *Lab, directory, httpPort, tlsPort st
 	if err != nil {
 		return err
 	}
+	lab.webOrigin = "http://" + net.JoinHostPort(fixtureHost, httpPort)
 	lab.deviceOrigin = "https://" + net.JoinHostPort(fixtureHost, tlsPort)
 	lab.untrustedTLSOrigin = "https://" + net.JoinHostPort(fixtureHost, untrustedPort)
 	return serveListeners(ctx, lab, plain, secure, certificate.tlsConfig(), untrusted, untrustedCertificate.tlsConfig(), func() error {
 		return json.NewEncoder(os.Stdout).Encode(map[string]string{
 			"deviceOrigin":  lab.deviceOrigin,
+			"webOrigin":     lab.webOrigin,
 			"controlOrigin": "http://" + net.JoinHostPort("127.0.0.1", httpPort),
 			"upstreamCA":    caPath,
 		})

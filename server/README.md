@@ -17,9 +17,10 @@ to `127.0.0.1:8787`. The trusted and intentionally untrusted HTTPS listeners
 also bind to loopback. Both use `lab.vilox.test` as the hostname. The trusted
 port defaults to `9443`. The untrusted listener uses an ephemeral port.
 
-The backend emits its origin and public CA path after all listeners bind.
-`GET /qa/preparation` provides the instance and the two HTTPS origins to the
-test helpers. The runner maps `lab.vilox.test` to `127.0.0.1` in the Lab
+The backend emits its origins and public CA path after all listeners bind.
+`GET /qa/preparation` provides the instance, the browser-facing HTTP
+`webOrigin`, the trusted HTTPS `deviceOrigin`, and the intentionally
+untrusted HTTPS origin. The runner maps `lab.vilox.test` to `127.0.0.1` in the Lab
 workspace and registers the backend CA there. The host control requests use
 the control listener directly. Device App traffic goes through its system
 proxy to Vilox.
@@ -27,8 +28,12 @@ proxy to Vilox.
 The backend also owns and serves the hybrid WebView fixture. `GET /web/hybrid`
 returns the embedded document, `GET /web/lab-poster.png` and
 `GET /web/lab-clip.mp4` return its media, and `GET /web/frame` returns the
-iframe document. Because the page and frame share the backend origin, the
-WebView document has the HTTP origin required by workspace data-scope checks.
+iframe document. `/qa/preparation` returns `webOrigin` from the dynamically
+bound HTTP listener and the trusted HTTPS `deviceOrigin`. Native Lab requests
+continue to use `deviceOrigin`. Only explicit cross-origin acceptance cases
+pass `webOrigin` as the WebView parent and keep `deviceOrigin` for the iframe.
+The iframe targets `webOrigin` with `postMessage`, allowing the Lab case to
+verify the browser-reported child origin without changing the frame URL.
 
 The material directory contains `authority.pem` (the CA and its private key,
 owner-only) and `ca.pem` (the public CA used by Engine for upstream validation).

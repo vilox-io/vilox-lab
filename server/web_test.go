@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,7 +24,9 @@ func getWeb(t *testing.T, server *httptest.Server, path string) (int, http.Heade
 }
 
 func TestHybridDocumentUsesBackendOriginByDefault(t *testing.T) {
-	server := httptest.NewServer(NewLab())
+	lab := NewLab()
+	lab.webOrigin = "http://lab.vilox.test:8787"
+	server := httptest.NewServer(lab)
 	defer server.Close()
 
 	status, header, body := getWeb(t, server, "/web/hybrid?from=native")
@@ -37,8 +40,27 @@ func TestHybridDocumentUsesBackendOriginByDefault(t *testing.T) {
 		t.Fatalf("hybrid cache control = %q", got)
 	}
 	text := string(body)
-	if !strings.Contains(text, "q.get('server') || location.origin") {
+	if !strings.Contains(text, "const server = serverOverride || location.origin") {
 		t.Fatal("hybrid document does not default the frame to its own backend origin")
+	}
+	if !strings.Contains(text, "if (serverOverride)") ||
+		!strings.Contains(text, "event.source !== frame.contentWindow") ||
+		!strings.Contains(text, "event.origin !== location.origin") {
+		t.Fatal("hybrid document does not expose a conditional browser-origin proof")
+	}
+	if !strings.Contains(text, "frame.src = server.replace(/\\/$/, '') + '/web/frame'") {
+		t.Fatal("hybrid document changed the frame URL path or query")
+	}
+	frameStatus, _, frameBody := getWeb(t, server, "/web/frame")
+	if !strings.Contains(string(frameBody), `const parentOrigin="http://lab.vilox.test:8787"`) ||
+		frameStatus != http.StatusOK || !strings.Contains(string(frameBody), "parent.postMessage({type:'lab-frame-ready'},parentOrigin)") {
+		t.Fatal("frame document does not target the fixture's known web origin")
+	}
+	preparationStatus, _, preparationBody := getWeb(t, server, "/qa/preparation")
+	var preparation map[string]string
+	if preparationStatus != http.StatusOK || json.Unmarshal(preparationBody, &preparation) != nil ||
+		preparation["webOrigin"] != "http://lab.vilox.test:8787" {
+		t.Fatal("preparation does not report the fixture web origin")
 	}
 	if !strings.Contains(text, `viloxlab://screen/hybrid?from=web`) {
 		t.Fatal("hybrid document lost the web-to-native deep link")

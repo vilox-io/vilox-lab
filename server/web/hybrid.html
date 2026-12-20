@@ -14,8 +14,7 @@ canvas, img, video { display: block; width: 192px; height: 120px; margin: 8px 0;
 </style>
 </head>
 <body>
-<!-- Shared by all Lab platforms and served by the Lab backend. Query: from=<origin>.
-     The optional server=<lab server base URL> override is retained for older fixture builds. -->
+<!-- Shared by all Lab platforms. An explicit server query selects the iframe origin for cross-origin acceptance. -->
 <p id="lab-web-origin"></p>
 <input id="lab-web-name" placeholder="Name" aria-label="Name">
 <button id="lab-web-submit">Submit</button>
@@ -59,9 +58,23 @@ document.getElementById('lab-web-navigate').onclick = () => {
   next.searchParams.set('generation', 'next');
   location.assign(next.href);
 };
+const serverOverride = q.get('server');
+const server = serverOverride || location.origin;
+const frame = document.getElementById('lab-web-frame');
+if (serverOverride) {
+  const frameOriginProof = document.createElement('p');
+  frameOriginProof.id = 'lab-web-frame-origin-proof';
+  frameOriginProof.textContent = 'Frame origin: waiting';
+  frame.insertAdjacentElement('afterend', frameOriginProof);
+  addEventListener('message', event => {
+    if (event.source !== frame.contentWindow || !event.data || event.data.type !== 'lab-frame-ready') return;
+    const crossOrigin = event.origin !== location.origin;
+    frameOriginProof.textContent = 'Parent origin: ' + location.origin + '; frame origin: ' + event.origin +
+      '; cross-origin: ' + (crossOrigin ? 'yes' : 'no');
+  });
+}
 document.getElementById('lab-web-origin').textContent = 'Opened from: ' + (q.get('from') || 'unknown');
-const server = q.get('server') || location.origin;
-document.getElementById('lab-web-frame').src = server.replace(/\/$/, '') + '/web/frame';
+frame.src = server.replace(/\/$/, '') + '/web/frame';
 document.getElementById('lab-web-submit').onclick = () => {
   document.getElementById('lab-web-result').textContent = 'Hello, ' + document.getElementById('lab-web-name').value;
 };

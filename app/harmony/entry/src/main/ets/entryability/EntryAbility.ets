@@ -32,6 +32,7 @@ export default class EntryAbility extends UIAbility {
   private configure(want: Want, phase: string): void {
     const sequence = ++configureSequence;
     const server = want.parameters?.['labServer'];
+    const webServer = want.parameters?.['labWebServer'];
     const delay = want.parameters?.['labRenderDelay'];
     const instance = want.parameters?.['labServerInstance'];
     const run = want.parameters?.['labRun'];
@@ -39,6 +40,7 @@ export default class EntryAbility extends UIAbility {
     // This launch owns the setting; an absent/off argument clears an earlier on.
     AppStorage.setOrCreate<boolean>('labStartup', startup === 'on');
     if (typeof server === 'string') { AppStorage.setOrCreate<string>('labServer', server.replace(/\/+$/, '')); }
+    AppStorage.setOrCreate<string>('labWebServer', typeof webServer === 'string' ? webServer.replace(/\/+$/, '') : '');
     if (typeof instance === 'string') { AppStorage.setOrCreate<string>('labServerInstance', instance); }
     if (typeof delay === 'string') { AppStorage.setOrCreate<string>('labRenderDelay', delay); }
     if (typeof run === 'string') { AppStorage.setOrCreate<string>('labRun', run); }
@@ -47,6 +49,7 @@ export default class EntryAbility extends UIAbility {
       phase: phase, processId: processId, pid: process.pid, sequence: sequence,
       coldStarts: AppStorage.get<number>('labColdStarts'),
       server: launchParameterFact(want, 'labServer', typeof server === 'string' ? server.replace(/\/+$/, '') : undefined),
+      webServer: launchParameterFact(want, 'labWebServer', typeof webServer === 'string' ? webServer.replace(/\/+$/, '') : undefined),
       serverInstance: launchParameterFact(want, 'labServerInstance', typeof instance === 'string' ? instance : undefined),
       run: launchParameterFact(want, 'labRun', typeof run === 'string' ? run : undefined),
       startup: launchParameterFact(want, 'labStartup', startup === 'on'),

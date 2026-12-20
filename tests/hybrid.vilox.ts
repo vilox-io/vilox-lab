@@ -10,6 +10,16 @@ async function hybridPage(context: TestContext) {
   return context.web.page({ url: target.url, targetId: target.targetId });
 }
 
+async function crossOriginFrameURL(context: TestContext, page: Awaited<ReturnType<typeof hybridPage>>) {
+  const frameURL = await deviceBackendURL(context, '/web/frame');
+  const parentOrigin = new URL(page.binding.url).origin;
+  const frameOrigin = new URL(frameURL).origin;
+  await expect(page.locator('#lab-web-frame-origin-proof'), 'browserOriginProof').toHaveText(
+    `Parent origin: ${parentOrigin}; frame origin: ${frameOrigin}; cross-origin: yes`,
+  );
+  return frameURL;
+}
+
 test('Web 准入：disabled 与 aria-disabled 在输入前拒绝，两个普通点击处理器均未调用', {
   requires: {
     disabled: { source: 'ui', sourceStrength: 'dom-tree' },
@@ -110,10 +120,11 @@ test('混合页：网页表单、跨域 iframe、网页跳回原生', {
   timeoutMs: 180000,
   requires: {
     origin: { source: 'ui', sourceStrength: 'dom-tree' }, hello: { source: 'ui', sourceStrength: 'dom-tree' },
-    frame: { source: 'ui', sourceStrength: 'dom-tree' }, native: 'ui',
+    frame: { source: 'ui', sourceStrength: 'dom-tree' },
+    browserOriginProof: { source: 'ui', sourceStrength: 'dom-tree' }, native: 'ui',
   },
 }, async context => {
-  await open(context, 'hybrid');
+  await open(context, 'hybrid', { crossOrigin: true });
   await id(context, 'lab-hybrid-open-web').click();
   const page = await hybridPage(context);
   await expect(page.locator('#lab-web-origin'), 'origin').toHaveText('Opened from: native');
@@ -121,7 +132,8 @@ test('混合页：网页表单、跨域 iframe、网页跳回原生', {
   await page.locator('#lab-web-submit').click();
   await expect(page.locator('#lab-web-result'), 'hello').toHaveText('Hello, 小明🙂');
   // Cross-origin iframe served by the Lab backend; the URL binds the frame identity.
-  const frame = await page.frame('#lab-web-frame', await deviceBackendURL(context, '/web/frame'));
+  const frameURL = await crossOriginFrameURL(context, page);
+  const frame = await page.frame('#lab-web-frame', frameURL);
   await frame.locator('#lab-frame-button').click();
   await expect(frame.locator('#lab-frame-result'), 'frame').toHaveText('Frame clicks: 1');
   await page.locator('#lab-web-to-native').click();
@@ -137,10 +149,11 @@ test('混合上下文：打开网页后 frame 与 shadow 隔离，返回后保�
     isolated: { source: 'ui', sourceStrength: 'dom-tree' },
     shadow: { source: 'ui', sourceStrength: 'dom-tree' },
     parent: { source: 'ui', sourceStrength: 'dom-tree' },
+    browserOriginProof: { source: 'ui', sourceStrength: 'dom-tree' },
     counter: 'ui', note: 'value', selected: 'ui',
   },
 }, async context => {
-  await open(context, 'hybrid');
+  await open(context, 'hybrid', { crossOrigin: true });
   await id(context, 'lab-hybrid-note').fill('bridge Ω🙂');
   await context.ui.key('Enter');
   await id(context, 'lab-hybrid-counter').click();
@@ -154,7 +167,8 @@ test('混合上下文：打开网页后 frame 与 shadow 隔离，返回后保�
   await page.locator('#lab-web-name').fill('native ↔ web Ω🙂');
   await page.locator('#lab-web-submit').click();
   await expect(page.locator('#lab-web-result'), 'form').toHaveText('Hello, native ↔ web Ω🙂');
-  const frame = await page.frame('#lab-web-frame', await deviceBackendURL(context, '/web/frame'));
+  const frameURL = await crossOriginFrameURL(context, page);
+  const frame = await page.frame('#lab-web-frame', frameURL);
   const shadow = await page.shadow('#lab-web-shadow');
   await frame.locator('#lab-frame-button').click();
   await expect(frame.locator('#lab-frame-result'), 'frame').toHaveText('Frame clicks: 1');
