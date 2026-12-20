@@ -40,6 +40,17 @@
 		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
+		<!-- The cross-origin fixture loads its HTTP parent on this exact host. -->
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>lab.vilox.test</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+				<key>NSIncludesSubdomains</key>
+				<false/>
+			</dict>
+		</dict>
 	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
