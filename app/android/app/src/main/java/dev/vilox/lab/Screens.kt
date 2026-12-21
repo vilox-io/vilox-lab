@@ -46,6 +46,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.maxTextLength
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -112,8 +114,14 @@ fun LoginScreen() {
         }
         OutlinedTextField(punct, { punct = it }, Modifier.fillMaxWidth().id("lab-login-punct"), label = { Text("Punctuation") }, singleLine = true)
         Text("Punct: $punct", Modifier.id("lab-login-punct-echo"))
-        OutlinedTextField(bio, { bio = it.take(2000) }, Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 200.dp).id("lab-login-bio"), label = { Text("Bio") })
-        Text("Bio: ${bio.length}/2000", Modifier.id("lab-login-bio-count"))
+        val bioLimit = 2000
+        OutlinedTextField(
+            bio, { bio = it.take(bioLimit) },
+            Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 200.dp)
+                .id("lab-login-bio").semantics { maxTextLength = bioLimit },
+            label = { Text("Bio") },
+        )
+        Text("Bio: ${bio.length}/$bioLimit", Modifier.id("lab-login-bio-count"))
         Button(onClick = {
             // End editing when the form is submitted so the result stays visible
             // even when the password keyboard occupies most of the screen.
