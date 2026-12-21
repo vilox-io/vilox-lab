@@ -398,6 +398,7 @@ struct LoginScreen {
           .onChange((v: string) => { this.punct = v; })
         Text('Punct: ' + this.punct).id('lab-login-punct-echo')
         TextArea({ placeholder: 'Bio', text: this.bio }).height(120).id('lab-login-bio')
+          .maxLength(2000)
           .onChange((v: string) => { this.bio = truncateUnits(v, 2000); })
         Text('Bio: ' + this.bio.length + '/2000').id('lab-login-bio-count')
         Button('登录').id('lab-login-submit').onClick(() => { this.submit(); })
