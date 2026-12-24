@@ -327,3 +327,9 @@ and HarmonyOS, with `hdc rport` for HarmonyOS emulators.
 
 See [capture details](https://github.com/vilox-io/vilox/blob/main/docs/capture-and-mock.md) and the
 [Lab coverage matrix](COVERAGE.md) for the evidence each scenario checks.
+
+## License
+
+MIT Non-Commercial License, free for non-commercial use only. Commercial
+use requires a separate written license from the copyright holder. See
+[LICENSE](LICENSE).
