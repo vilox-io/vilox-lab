@@ -19,6 +19,7 @@ ARTIFACTS = {
     "android": "app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk",
     "harmony": "app/harmony/entry/build/default/outputs/default/entry-default-unsigned.hap",
     "ios": ".checks/ios/Build/Products/Debug-iphonesimulator/ViloxLab.app",
+    "ios-device": ".checks/ios-device/Build/Products/Debug-iphoneos/ViloxLab.ipa",
 }
 
 
@@ -40,6 +41,25 @@ def build_fixture(label, command, cwd):
         raise RuntimeError(f"{label} build could not start: {error}") from error
     if completed.returncode:
         raise RuntimeError(f"{label} build failed with exit status {completed.returncode}")
+
+
+def package_ipa(bundle, ipa):
+    """Package a signed device .app as an IPA with the Payload/ layout
+    devicectl and Vilox's artifact admission both expect."""
+    import zipfile
+    if not bundle.is_dir():
+        raise RuntimeError(f"iOS physical IPA needs the built bundle at {bundle}")
+    if ipa.exists():
+        ipa.unlink()
+    entries = sorted(path for path in bundle.rglob("*") if path.is_file() or path.is_symlink())
+    with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("Payload/", "")
+        for path in entries:
+            relative = path.relative_to(bundle.parent)
+            archive.write(path, f"Payload/{relative.as_posix()}")
+    with zipfile.ZipFile(ipa) as archive:
+        if f"Payload/{bundle.name}/Info.plist" not in archive.namelist():
+            raise RuntimeError("iOS physical IPA packaging missed the bundle Info.plist")
 
 
 def resolve_targets(cli, device_ids):
@@ -80,8 +100,27 @@ def build_fixtures(args, root, targets):
                        "build"], root)
         built.add("ios")
     if ("ios", "physical") in kinds:
-        print("Skipping the iOS physical fixture build: there is no physical IPA build chain; "
-              "the App already installed on the device is used as-is", file=sys.stderr)
+        team = os.environ.get("VILOX_IOS_TEAM", "").strip()
+        if not team:
+            raise RuntimeError(
+                "the iOS physical fixture needs a signed device build: set VILOX_IOS_TEAM to the "
+                "Apple development team ID trusted on the device, or pass --no-build with an "
+                "artifact you built and verified yourself")
+        build_fixture("iOS physical fixture",
+                      ["xcodegen", "generate", "--spec", "app/ios/project.yml"], root)
+        build_fixture("iOS physical fixture",
+                      ["xcodebuild", "-project", "app/ios/ViloxLab.xcodeproj", "-scheme", "ViloxLab",
+                       "-sdk", "iphoneos", "-destination", "generic/platform=iOS",
+                       "-derivedDataPath", ".checks/ios-device", "CODE_SIGN_STYLE=Automatic",
+                       f"DEVELOPMENT_TEAM={team}", "-allowProvisioningUpdates",
+                       "build"], root)
+        # devicectl's physical install requires an IPA whose entries live
+        # under Payload/. Vilox unpacks it and validates the bundle identity
+        # before cover-installing over whatever the device carries.
+        print("Building iOS physical IPA", file=sys.stderr)
+        products = root / ".checks/ios-device/Build/Products/Debug-iphoneos"
+        package_ipa(products / "ViloxLab.app", products / "ViloxLab.ipa")
+        built.add("ios-device")
     for platform in built:
         if not (root / ARTIFACTS[platform]).exists():
             raise RuntimeError(f"{platform} fixture build did not produce {ARTIFACTS[platform]}")

@@ -295,6 +295,24 @@ xcodebuild -project app/ios/ViloxLab.xcodeproj -scheme ViloxLab \
   -derivedDataPath .checks/ios CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build
 ```
 
+For a physical iPhone or iPad, the fixture must be a signed device build,
+because Vilox cover-installs the declared artifact to keep the App fresh.
+Build it with the development team trusted on the device, or export
+`VILOX_IOS_TEAM` so `run.py` passes the same identity.
+
+```sh
+xcodegen generate --spec app/ios/project.yml
+xcodebuild -project app/ios/ViloxLab.xcodeproj -scheme ViloxLab \
+  -sdk iphoneos -destination 'generic/platform=iOS' \
+  -derivedDataPath .checks/ios-device CODE_SIGN_STYLE=Automatic \
+  DEVELOPMENT_TEAM=<team id> -allowProvisioningUpdates build
+```
+
+The device artifact is an IPA with the `Payload/` layout. `run.py` packages
+it automatically after the build; doing it by hand means zipping the signed
+bundle under a `Payload` directory, the same layout Vilox validates before
+installing.
+
 For HarmonyOS, use `--sdk` to override SDK discovery here or `--harmony-sdk`
 when running `run.py`.
 

@@ -8,7 +8,10 @@ export default defineConfig({
     },
     ios: {
       id: 'dev.vilox.lab',
-      artifact: { simulator: '.checks/ios/Build/Products/Debug-iphonesimulator/ViloxLab.app' },
+      artifact: {
+        simulator: '.checks/ios/Build/Products/Debug-iphonesimulator/ViloxLab.app',
+        physical: '.checks/ios-device/Build/Products/Debug-iphoneos/ViloxLab.ipa',
+      },
     },
     harmony: {
       id: 'dev.vilox.lab',
