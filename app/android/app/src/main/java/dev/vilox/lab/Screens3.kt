@@ -41,6 +41,7 @@ private class DrawingSurface(context: Context) : View(context) {
         }
 
     init {
+        setBackgroundColor(android.graphics.Color.rgb(15, 23, 42))
         isClickable = true
         isFocusable = true
         contentDescription = "Custom drawing surface"
@@ -48,7 +49,6 @@ private class DrawingSurface(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(android.graphics.Color.rgb(15, 23, 42))
         val radius = min(width, height) * 0.28f
         paint.style = Paint.Style.FILL
         paint.color = if (taps % 2 == 0) android.graphics.Color.rgb(56, 189, 248) else android.graphics.Color.rgb(251, 146, 60)
