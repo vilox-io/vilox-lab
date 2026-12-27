@@ -157,13 +157,40 @@ func assertUnseenConfigOpaque(t *testing.T, config unseenConfig) {
 	}
 }
 
+// The three hexadecimal characters of a short input may be part of the
+// published salt or a digest. Inspect decoded JSON strings and retain the
+// substring checks for both full inputs, including escaped JSON values.
+func assertNoUnseenValues(t *testing.T, body []byte, material unseenMaterialResponse) {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, ok := token.(string)
+		if ok && (value == material.Values.Short ||
+			strings.Contains(value, material.Values.Wrong) || strings.Contains(value, material.Values.Right)) {
+			t.Fatal("response exposed an input value")
+		}
+	}
+}
+
 func TestUnseenSceneConfigIsRunScopedAndOpaque(t *testing.T) {
 	lab := NewLab()
+	lab.unseenKey = "offline-fixture"
 	server := httptest.NewServer(lab)
 	defer server.Close()
 
-	run := "scene-config-run"
+	// This sample includes the short input inside an independently verified salt.
+	run := "sample-36"
 	material := getUnseenMaterial(t, server, run)
+	if !strings.Contains(material.Salt, material.Values.Short) {
+		t.Fatal("fixture must exercise a short substring in the salt")
+	}
 	first, firstBody := getUnseenConfig(t, server, lab, run, "android")
 	second, _ := getUnseenConfig(t, server, lab, run, "android")
 
@@ -187,11 +214,10 @@ func TestUnseenSceneConfigIsRunScopedAndOpaque(t *testing.T) {
 	if !first.Steps[1].Primary.IsProtected || !first.Steps[1].Aux.IsProtected {
 		t.Fatal("second step must contain protected inputs")
 	}
-	for _, secret := range []string{material.Account, material.Values.Short, material.Values.Wrong, material.Values.Right} {
-		if secret != "" && bytes.Contains(firstBody, []byte(secret)) {
-			t.Fatal("config exposed runtime material")
-		}
+	if bytes.Contains(firstBody, []byte(material.Account)) {
+		t.Fatal("config exposed the account")
 	}
+	assertNoUnseenValues(t, firstBody, material)
 }
 
 func TestUnseenVariantsAlternatePerClient(t *testing.T) {
@@ -287,6 +313,18 @@ func TestUnseenRejectsRawValuesAndRequiresDigest(t *testing.T) {
 	if bytes.Contains(verifyBody, []byte(material.Values.Wrong)) {
 		t.Fatal("raw value alongside digest leaked into verification response")
 	}
+	// A valid second submission cannot turn an invalid first request into
+	// a rejected password attempt, even if the first digest was correct.
+	code, _ = testHTTP(t, server, http.MethodPost, "/api/scene/submit", map[string]any{
+		"page": config.Suffix, "ref": material.Account,
+		"digest": unseenDigest(config.Salt, material.Values.Right),
+	}, appHeaders(lab, runWithDigest, "android"))
+	verification, _ = getUnseenVerify(t, server, runWithDigest)
+	if code != http.StatusOK || verification.OK || !verification.Checks["orderMatches"] ||
+		verification.Checks["outcomesMatch"] || len(verification.Submissions) != 2 ||
+		verification.Submissions[1].Outcome != "accepted" {
+		t.Fatal("invalid then accepted must not pass verification")
+	}
 }
 
 func TestUnseenSubmissionOrderDigestsAndOneTimeToken(t *testing.T) {
@@ -325,14 +363,10 @@ func TestUnseenSubmissionOrderDigestsAndOneTimeToken(t *testing.T) {
 		t.Fatal("missing deterministic rejection text")
 	}
 	assertOpaque(t, message)
-	for _, secret := range []string{
-		material.Values.Short, material.Values.Wrong, material.Values.Right,
-		url.QueryEscape(material.Values.Wrong), url.PathEscape(material.Values.Wrong),
-	} {
-		if secret != "" && strings.Contains(message, secret) {
-			t.Fatal("rejection text leaked a value")
-		}
+	if message != unseenCopyFor(config.Variant, config.Suffix).Rejected {
+		t.Fatal("unexpected text in rejection")
 	}
+	assertNoUnseenValues(t, wrongBody, material)
 
 	code, rightBody := testHTTP(t, server, http.MethodPost, "/api/scene/submit", map[string]any{
 		"page": config.Suffix, "ref": material.Account, "digest": rightDigest,
@@ -351,13 +385,14 @@ func TestUnseenSubmissionOrderDigestsAndOneTimeToken(t *testing.T) {
 		t.Fatal("success reply missing one-time completion material")
 	}
 	assertOpaque(t, completeMessage)
+	assertNoUnseenValues(t, rightBody, material)
 	assertOpaque(t, token)
 
 	verification, verifyBody := getUnseenVerify(t, server, run)
 	if !verification.OK || !verification.WelcomeIssued {
 		t.Fatal("ordered submissions were not accepted")
 	}
-	for _, key := range []string{"exactlyTwo", "orderMatches", "noDuplicates", "accountsMatch", "sourcesRecorded"} {
+	for _, key := range []string{"exactlyTwo", "orderMatches", "outcomesMatch", "noDuplicates", "accountsMatch", "sourcesRecorded"} {
 		if !verification.Checks[key] {
 			t.Fatalf("check %s failed", key)
 		}
@@ -375,11 +410,7 @@ func TestUnseenSubmissionOrderDigestsAndOneTimeToken(t *testing.T) {
 		verification.Submissions[0].Account != material.Account {
 		t.Fatal("submission source mapping missing")
 	}
-	for _, secret := range []string{material.Values.Short, material.Values.Wrong, material.Values.Right} {
-		if bytes.Contains(verifyBody, []byte(secret)) {
-			t.Fatal("verification response exposed a raw value")
-		}
-	}
+	assertNoUnseenValues(t, verifyBody, material)
 
 	code, duplicateBody := testHTTP(t, server, http.MethodPost, "/api/scene/submit", map[string]any{
 		"page": config.Suffix, "ref": material.Account, "digest": rightDigest,
@@ -408,11 +439,7 @@ func TestUnseenSubmissionOrderDigestsAndOneTimeToken(t *testing.T) {
 	if stateCode != http.StatusOK {
 		t.Fatalf("state status = %d", stateCode)
 	}
-	for _, secret := range []string{material.Values.Short, material.Values.Wrong, material.Values.Right} {
-		if bytes.Contains(stateBody, []byte(secret)) {
-			t.Fatal("state response exposed a raw value")
-		}
-	}
+	assertNoUnseenValues(t, stateBody, material)
 	var state struct {
 		Logins int `json:"logins"`
 	}

@@ -32,8 +32,10 @@ func (l *Lab) grpcEcho(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.mu.Lock()
-	l.grpcCalls++
-	count := l.grpcCalls
+	run := currentRequest(r)
+	run.grpcCalls++
+	run.total.grpcCalls++
+	count := run.total.grpcCalls
 	l.mu.Unlock()
 	reply := appendStringField(nil, 1, text)
 	reply = append(reply, 2<<3|0) // field 2, varint

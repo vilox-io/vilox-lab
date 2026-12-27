@@ -352,10 +352,9 @@ data class Product(val id: String, val name: String, val priceCents: Int)
 fun price(cents: Int): String = String.format(Locale.ROOT, "¥%d.%02d", cents / 100, cents % 100)
 
 object Shop {
-    val products = mutableStateListOf<Product>()
+    var products by mutableStateOf<List<Product>>(emptyList())
     /** productId -> qty, insertion ordered. */
     val cart = mutableStateMapOf<String, Int>()
-    var lastOrder by mutableStateOf<String?>(null)
     fun product(id: String) = products.firstOrNull { it.id == id }
     val count: Int get() = cart.values.sum()
 }
@@ -379,8 +378,10 @@ fun ShopScreen() {
             val (code, body) = Net.get("/api/products")
             if (code != 200) "Failed: $code" else {
                 val arr = JSONObject(body).getJSONArray("products")
-                Shop.products.clear()
-                for (i in 0 until arr.length()) arr.getJSONObject(i).let { Shop.products += Product(it.getString("id"), it.getString("name"), it.getInt("priceCents")) }
+                Shop.products = (0 until arr.length()).map { index ->
+                    val row = arr.getJSONObject(index)
+                    Product(row.get("id") as String, row.get("name") as String, row.get("priceCents") as Int)
+                }
                 null
             }
         } catch (cancelled: CancellationException) {
@@ -416,6 +417,8 @@ fun DetailScreen(id: String) {
 @Composable
 fun CartScreen() {
     val scope = rememberCoroutineScope()
+    var orderId by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val total = Shop.cart.entries.sumOf { (id, qty) -> (Shop.product(id)?.priceCents ?: 0) * qty }
     ScrollPage {
@@ -423,18 +426,24 @@ fun CartScreen() {
             Text("${Shop.product(id)?.name ?: id} × $qty", Modifier.id("lab-cart-item-$id"))
         }
         Text("Total: ${price(total)}", Modifier.id("lab-cart-total"))
-        Button(enabled = Shop.cart.isNotEmpty(), onClick = {
+        Button(enabled = Shop.cart.isNotEmpty() && !submitting, onClick = {
             scope.launch {
-                error = null
-                val items = JSONArray()
-                Shop.cart.forEach { (id, qty) -> items.put(JSONObject().put("productId", id).put("qty", qty)) }
+                orderId = null; error = null; submitting = true
                 try {
+                    val items = JSONArray()
+                    Shop.cart.forEach { (id, qty) -> items.put(JSONObject().put("productId", id).put("qty", qty)) }
                     val (code, body) = Net.post("/api/orders", JSONObject().put("items", items).toString())
-                    if (code == 201) { Shop.lastOrder = JSONObject(body).getString("id"); Shop.cart.clear() } else error = "Failed: $code"
-                } catch (e: Exception) { error = "Failed: network error" }
+                    if (code != 201) { error = "Failed: $code"; return@launch }
+                    val id = JSONObject(body).get("id") as String
+                    require(id.isNotBlank())
+                    Shop.cart.clear()
+                    orderId = id
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (e: Exception) { error = "Failed: network error" }
+                finally { submitting = false }
             }
         }, modifier = Modifier.id("lab-cart-checkout")) { Text("下单") }
-        Shop.lastOrder?.let { Text("Order $it placed", Modifier.id("lab-order-success")) }
+        orderId?.let { Text("Order $it placed", Modifier.id("lab-order-success")) }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

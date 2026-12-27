@@ -344,10 +344,14 @@ struct DelayScreen: View {
 
 // ---- shop ----------------------------------------------------------------
 
-struct Product: Identifiable, Equatable {
+struct Product: Identifiable, Equatable, Decodable {
     let id: String
     let name: String
     let priceCents: Int
+}
+
+private struct ProductList: Decodable {
+    let products: [Product]
 }
 
 func price(_ cents: Int) -> String { String(format: "¥%d.%02d", cents / 100, cents % 100) }
@@ -357,7 +361,6 @@ final class ShopStore: ObservableObject {
     @Published var products: [Product] = []
     /// Insertion-ordered cart lines.
     @Published var cart: [(productId: String, qty: Int)] = []
-    @Published var lastOrder: String?
 
     func product(_ id: String) -> Product? { products.first { $0.id == id } }
     var count: Int { cart.reduce(0) { $0 + $1.qty } }
@@ -373,22 +376,7 @@ final class ShopStore: ObservableObject {
             let (code, data) = try await Net.get("/api/products")
             try Task.checkCancellation()
             guard code == 200 else { return "Failed: \(code)" }
-            let rows = Net.object(data)["products"] as? [[String: Any]] ?? []
-            products = rows.compactMap { r in
-                guard let id = r["id"] as? String, let name = r["name"] as? String, let cents = r["priceCents"] as? Int else { return nil }
-                return Product(id: id, name: name, priceCents: cents)
-            }
-            return nil
-        } catch { return "Failed: network error\n" + Net.failureDescription(error) }
-    }
-
-    func checkout() async -> String? {
-        let items: [[String: Any]] = cart.map { ["productId": $0.productId, "qty": $0.qty] }
-        do {
-            let (code, data) = try await Net.post("/api/orders", json: ["items": items])
-            guard code == 201, let id = Net.object(data)["id"] as? String else { return "Failed: \(code)" }
-            lastOrder = id
-            cart = []
+            products = try JSONDecoder().decode(ProductList.self, from: data).products
             return nil
         } catch { return "Failed: network error\n" + Net.failureDescription(error) }
     }
@@ -464,7 +452,26 @@ struct DetailScreen: View {
 
 struct CartScreen: View {
     @EnvironmentObject var shop: ShopStore
+    @State private var orderId: String?
+    @State private var submitting = false
     @State private var error: String?
+
+    @MainActor private func checkout() async {
+        orderId = nil; error = nil; submitting = true
+        defer { submitting = false }
+        let items: [[String: Any]] = shop.cart.map { ["productId": $0.productId, "qty": $0.qty] }
+        do {
+            let (code, data) = try await Net.post("/api/orders", json: ["items": items])
+            guard code == 201 else { error = "Failed: \(code)"; return }
+            guard let id = Net.object(data)["id"] as? String,
+                  !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                error = "Failed: network error"
+                return
+            }
+            shop.cart = []
+            orderId = id
+        } catch { self.error = "Failed: network error\n" + Net.failureDescription(error) }
+    }
 
     var body: some View {
         ScrollView {
@@ -474,11 +481,11 @@ struct CartScreen: View {
                         .accessibilityIdentifier("lab-cart-item-\(line.productId)")
                 }
                 Text("Total: \(price(shop.totalCents))").accessibilityIdentifier("lab-cart-total")
-                Button("下单") { Task { error = await shop.checkout() } }
+                Button("下单") { Task { await checkout() } }
                     .buttonStyle(.borderedProminent)
-                    .disabled(shop.cart.isEmpty)
+                    .disabled(shop.cart.isEmpty || submitting)
                     .accessibilityIdentifier("lab-cart-checkout")
-                if let id = shop.lastOrder { Text("Order \(id) placed").accessibilityIdentifier("lab-order-success") }
+                if let id = orderId { Text("Order \(id) placed").accessibilityIdentifier("lab-order-success") }
                 if let error { Text(error).foregroundStyle(.red).accessibilityIdentifier("lab-cart-error") }
             }
             .padding()

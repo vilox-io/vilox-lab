@@ -103,7 +103,7 @@ export function labWsEcho(text: string): Promise<string> {
   });
 }
 
-// The page owns this token; cancelling destroys only this request's system client.
+// The page owns this token. The transport binds only the current request.
 export class LabRequestCancellation {
   cancelled: boolean = false;
   private stop?: () => void;
@@ -246,7 +246,7 @@ function logGrpcFailure(stage: string, requestInvoked: boolean, error: Object): 
     name: detail.name, code: detail.code, message: detail.message
   }));
 }
-export async function labGrpcEcho(message: string): Promise<LabGrpcReply> {
+export async function labGrpcEcho(message: string, cancellation: LabRequestCancellation): Promise<LabGrpcReply> {
   let stage = 'request_prepare';
   let requestInvoked = false;
   try {
@@ -266,9 +266,13 @@ export async function labGrpcEcho(message: string): Promise<LabGrpcReply> {
     const origin = labServer();
     stage = 'system_proxy';
     const proxy = await connection.getDefaultHttpProxy();
+    if (cancellation.cancelled) { throw new Error('LAB_REQUEST_CANCELLED'); }
+    const token = util.generateRandomUUID(true);
+    cancellation.bind(() => { grpc.cancel(token); });
     stage = 'request'; requestInvoked = true;
-    const res = await grpc.post(util.generateRandomUUID(true), origin + '/vilox.lab.v1.Lab/Echo',
-      h, frame.buffer, proxy);
+    const res = await grpc.post(token, origin + '/vilox.lab.v1.Lab/Echo', h, frame.buffer, proxy);
+    // Native work may have finished before its completion reached the ArkTS thread.
+    if (cancellation.cancelled) { throw new Error('LAB_REQUEST_CANCELLED'); }
     stage = 'response_status';
     if (res.responseCode !== 200) { throw new Error('HTTP ' + res.responseCode); }
     stage = 'response_trailers';
@@ -285,8 +289,10 @@ export async function labGrpcEcho(message: string): Promise<LabGrpcReply> {
     }));
     return reply;
   } catch (error) {
-    logGrpcFailure(stage, requestInvoked, error as Object);
+    if (!cancellation.cancelled) { logGrpcFailure(stage, requestInvoked, error as Object); }
     throw error as Error;
+  } finally {
+    cancellation.finish();
   }
 }
 

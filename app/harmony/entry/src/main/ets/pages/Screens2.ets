@@ -389,7 +389,6 @@ export function price(cents: number): string {
 class ShopStore {
   products: Product[] = [];
   cart: CartLine[] = [];
-  lastOrder: string = '';
 
   product(id: string): Product | undefined { return this.products.find((p: Product) => p.id === id); }
 
@@ -447,7 +446,12 @@ export struct ShopScreen {
       if (entry !== this.entry) { return; }
       if (res.code !== 200) { this.error = 'Failed: ' + res.code; return; }
       const body = JSON.parse(res.body) as Record<string, Product[]>;
-      shop.products = body['products'] ?? [];
+      const products = body['products'];
+      if (!Array.isArray(products) || !products.every((p: Product) =>
+        typeof p.id === 'string' && typeof p.name === 'string' && Number.isInteger(p.priceCents))) {
+        throw new Error('LAB_PRODUCTS_RESPONSE_INVALID');
+      }
+      shop.products = products;
       this.products = shop.products;
       this.ready = true;
     } catch (e) {
@@ -502,28 +506,31 @@ export struct DetailScreen {
 export struct CartScreen {
   @State lines: CartLine[] = shop.cart.slice();
   @State total: number = shop.totalCents();
-  @State lastOrder: string = shop.lastOrder;
+  @State orderId: string = '';
+  @State submitting: boolean = false;
   @State error: string = '';
 
   async checkout(): Promise<void> {
-    this.error = '';
-    const items: Record<string, Object>[] = this.lines.map((l: CartLine) => {
-      const item: Record<string, Object> = { 'productId': l.productId, 'qty': l.qty };
-      return item;
-    });
-    const payload: Record<string, Object> = { 'items': items };
+    this.orderId = ''; this.error = ''; this.submitting = true;
     try {
+      const items: Record<string, Object>[] = this.lines.map((l: CartLine) => {
+        const item: Record<string, Object> = { 'productId': l.productId, 'qty': l.qty };
+        return item;
+      });
+      const payload: Record<string, Object> = { 'items': items };
       const res: NetResult = await labPost('/api/orders', JSON.stringify(payload));
       if (res.code !== 201) { this.error = 'Failed: ' + res.code; return; }
-      const order = JSON.parse(res.body) as Record<string, Object>;
-      shop.lastOrder = order['id'] as string;
+      const order = JSON.parse(res.body) as OrderRow;
+      if (typeof order.id !== 'string' || order.id.trim().length === 0) {
+        throw new Error('LAB_ORDER_RESPONSE_INVALID');
+      }
       shop.clear();
-      this.lastOrder = shop.lastOrder;
+      this.orderId = order.id;
       this.lines = [];
       this.total = 0;
     } catch (e) {
       this.error = 'Failed: network error';
-    }
+    } finally { this.submitting = false; }
   }
 
   build() {
@@ -533,8 +540,8 @@ export struct CartScreen {
           Text((shop.product(l.productId)?.name ?? l.productId) + ' × ' + l.qty).id('lab-cart-item-' + l.productId)
         }, (l: CartLine) => l.productId + '-' + l.qty)
         Text('Total: ' + price(this.total)).id('lab-cart-total')
-        Button('下单').id('lab-cart-checkout').enabled(this.lines.length > 0).onClick(() => { this.checkout(); })
-        if (this.lastOrder.length > 0) { Text('Order ' + this.lastOrder + ' placed').id('lab-order-success') }
+        Button('下单').id('lab-cart-checkout').enabled(this.lines.length > 0 && !this.submitting).onClick(() => { this.checkout(); })
+        if (this.orderId.length > 0) { Text('Order ' + this.orderId + ' placed').id('lab-order-success') }
         if (this.error.length > 0) { Text(this.error).fontColor(Color.Red) }
       }.padding(16).alignItems(HorizontalAlign.Start).width('100%')
     }.height('100%')

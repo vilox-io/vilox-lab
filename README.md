@@ -6,8 +6,8 @@ local test server and the acceptance suite. It also builds the small offline
 example used for first-run onboarding.
 
 - **Studio example** — One offline case checks the nickname field on a
-  simulator. Build it from this checkout with `python3 package-example.py
-  --output /path/to/new-example`.
+  simulator. The workspace contains a simulator app, its config and
+  `cases/first-run.vilox.ts`. It runs without the Lab backend or capture CA.
 - **Source Lab** — This repository contains **65 cases** across 13 files
   (57 main cases and 8 in `tests/acceptance/`). One check in
   `tests/components.vilox.ts` uses a vision model to compare two screenshots.
@@ -18,11 +18,13 @@ Vilox Lab releases its offline example independently from Vilox. The release
 version, tag, build, and GitHub workflow in this repository do not use the
 Vilox runtime checkout, product version, product tags, or release runner.
 
-`package-example.py` builds the complete offline example first. From that
-directory, `release-example.py` produces one self-contained archive per
-requested simulator platform. An archive contains only that platform's Lab
+`package-example.py` builds the three simulator apps first. Use
+`--skip-build` to package current local simulator artifacts after verifying
+their origin. From the resulting directory, `release-example.py` produces
+one self-contained archive per requested simulator platform.
+An archive contains only that platform's Lab
 app, the case, `example.json`, and a `vilox.config.ts` limited to that
-platform.
+platform. The signed iPhone IPA belongs to source runs only.
 
 ```sh
 python3 package-example.py --output /path/to/lab-example
@@ -52,11 +54,16 @@ Each release directory contains:
 - `SHA256SUMS`, covering `release.json` and every platform archive.
 
 Verify a local or downloaded release directory, including metadata, checksums,
-archive contents, single-platform configuration, and app identity:
+archive contents, single-platform configuration, and app identity. Checking
+an Android archive requires `aapt2` from Android SDK Build Tools 36.0.0
+under `ANDROID_HOME`. The build step also checks the APK signature with
+`apksigner` and verifies the ad hoc simulator app signature with `codesign`.
 
 ```sh
 python3 release-example.py verify \
-  --release /path/to/vilox-lab-example-0.1.0
+  --release /path/to/vilox-lab-example-0.1.0 --version 0.1.0 --platform all
+python3 release-example.py verify \
+  --release /path/to/vilox-lab-example-0.1.0-android --version 0.1.0 --platform android
 ```
 
 You can also check the downloaded files directly with the standard checksum
@@ -90,6 +97,22 @@ manually dispatch it with the `lab-vVERSION` tag and `publish: true` to download
 the draft assets, rerun `verify`, and publish the draft. Dispatch it with
 `publish: false` to check an existing release without changing it.
 
+### Check the first run against a candidate
+
+Use the [author checks](#checks) on each reviewed, extracted platform
+workspace. On a fresh Studio install, select one simulator and record the
+installed `exampleVersion`. Run the nickname case twice with the Lab server
+stopped. Add a second platform to the same managed workspace and check the
+version and nickname result again. Record installation and each run separately.
+
+The first install defaults to the latest Lab release. For a pinned pair,
+use `vilox lab install --json '{"platforms":["android"],"version":"0.1.0"}'`
+with the reviewed example version. Adding a platform without a version uses
+the installed release. Selecting a different version updates all installed
+platforms together, so that release must include them all. Check the existing
+workspace after the upgrade. For a breaking author API change, migrate the
+Lab sources, example, Worker and Engine together.
+
 ## Run cases
 
 Clone the repository and run the commands from its root.
@@ -117,22 +140,27 @@ Android example, create and start a fresh emulator in **Android Studio → Devic
 Use its `deviceId` throughout. Both APKs use `dev.vilox.lab`, so different CI
 and local debug keys can cause `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
 
-Register this checkout once as **Vilox Lab**. `run.py` requires this
-exact root. The bundled **Lab** workspace lives in a separate directory.
+Register this checkout once as a dedicated **Vilox Lab** workspace with
+`appId` set to `lab`. `run.py` checks this exact root. The managed **Lab**
+example lives in a separate directory.
 `apps` selects the app IDs, [vilox.config.ts](vilox.config.ts) supplies build
 paths and `backendOrigins` allows the local control endpoint.
-For an iPhone, set `ios:physical` to the bundle ID you sign for Lab.
+The public fixture CA lives at `~/.vilox/lab/tls/ca.pem` by default.
+To keep using a custom TLS directory, export `VILOX_LAB_TLS_DIR` with its
+absolute path before registration and each run. Keep that directory outside
+temporary release stages. The server creates the CA at first startup.
 
 ```sh
 vilox workspace create --json "$(python3 -c '
 import json, os
+from run import workspace_network
 print(json.dumps({
     "root": os.getcwd(), "name": "Vilox Lab", "appId": "lab",
     "apps": {
         "android": "dev.vilox.lab", "harmony": "dev.vilox.lab",
         "ios:simulator": "dev.vilox.lab", "ios:physical": "dev.vilox.lab"
     },
-    "backendOrigins": ["http://127.0.0.1:8787"]
+    **workspace_network()
 }))
 ')"
 vilox device list
@@ -140,7 +168,21 @@ vilox device list
 
 Replace `WORKSPACE_ID` and `DEVICE_ID` below with `workspaceId` and `deviceId`
 from these commands. For an existing workspace, use `vilox workspace list` to
-check the exact `root` and `backendOrigins`. To fix `WORKSPACE_APP_NOT_DECLARED`,
+check the exact `root`, `appId`, `backendOrigins`, `captureHosts` and
+`networkEnvironment`. Print the expected network fields as JSON.
+
+```sh
+python3 -c 'import json; from run import workspace_network; print(json.dumps(workspace_network(), indent=2))'
+```
+
+For a dedicated workspace that still points to an old stage, set
+`VILOX_LAB_TLS_DIR` to its persistent TLS directory or choose a stable directory
+and update the upstream CA path once with `vilox --workspace WORKSPACE_ID env set
+--upstream-cas '["/absolute/path/to/tls/ca.pem"]'`. If registering a previously
+unconfigured source checkout, apply the displayed `networkEnvironment` via
+`workspace update --environment` and `captureHosts` via `env hosts --hosts`
+only in that dedicated workspace. Setting the environment replaces any
+selected plugin environment. To fix `WORKSPACE_APP_NOT_DECLARED`,
 use `vilox --workspace WORKSPACE_ID workspace update --apps 'APP_MAP'`,
 replacing `APP_MAP` with the complete `apps` object above.
 
@@ -198,11 +240,15 @@ python3 run.py --workspace WORKSPACE_ID --device DEVICE_ID \
   --case tests/network-variants.vilox.ts --output "$lab_output"
 ```
 
-Use a new output path in an existing directory for each run. `run.py` builds
-the selected apps, starts the [backend](server/README.md) on `127.0.0.1:8787`,
-configures capture for `lab.vilox.test` and stops the backend when done.
-The Engine installs declared builds when the app is missing or the version
-differs. Repeat `--device` and `--case` in one invocation to share the backend.
+Use a new output path in an existing directory for each run. `run.py` checks
+the dedicated network settings, builds the selected apps and starts the
+[backend](server/README.md) on `127.0.0.1:8787`. It checks the live workspace
+again before submission and stops its backend on completion or interruption.
+`--state` selects the backend build directory. The CA directory, host mapping
+and capture target stay bound to the dedicated workspace across stages.
+The Engine checks each declared app once per device batch. Lab builds stamp
+a fresh version code on every platform. An installed copy may be replaced
+even when its displayed version matches. Repeat `--device` and `--case` in one invocation to share the backend.
 Case paths are relative to this repository root.
 
 ### Run all cases on three simulators
@@ -252,8 +298,13 @@ Report step timing across all recorded attempts:
 python3 speed.py runs/RUN_ID
 ```
 
-Report the tested commit, platform, device kind, case file, `result.runId`
+Report the reviewed Lab commit, platform, device kind, case file, `result.runId`
 and outcome. Include `runtime.version` and `runtime.buildId` from `vilox version`.
+For release acceptance, pair these with the verified example version and
+archive digest, the candidate digest and the exact device roles. Product
+`packaging/acceptance.py qualify` checks the reviewed 65 identities and
+rejects missing or duplicate cells. A declared version-specific simulator
+scope covers 195 cells. The default six roles cover 390 cells.
 For a failure include the aggregate verdict, affected attempt, and `reason`.
 Include `cleanupErrors` or incomplete-evidence findings when present.
 If setup failed before a run started, share the failing command and sanitized
@@ -266,12 +317,13 @@ Connect the phone to a network that can reach the Mac's capture proxy.
 - **Android** uses a local signing key for the Vilox device package and Gradle's
   debug key for Lab. Install `Download/vilox-ca.crt` in Settings after `capture ca`.
 - **iPhone** needs a [signed Runner](https://github.com/vilox-io/vilox/blob/main/docs/device-signing-setup.md#part-1--ios-physical-device).
-  Run `xcodegen generate --spec app/ios/project.yml`, open `app/ios/ViloxLab.xcodeproj`
-  in Xcode, then sign and install Lab with your team. `run.py` uses that
-  installed app and skips the iPhone build.
+  Export `VILOX_IOS_TEAM` for a development team that can sign
+  `dev.vilox.lab` for the phone. By default `run.py` generates the Xcode
+  project, builds for `iphoneos` with automatic signing and packages the
+  [signed IPA](#build-the-demo-apps) for installation.
   Transfer the CA from the returned `file`, install the profile and enable full trust.
 - **HarmonyOS** uses [Studio's first install](https://github.com/vilox-io/vilox/blob/main/docs/device-signing-setup.md#first-install-in-studio)
-  with DevEco's `device/harmony/build-profile.json5` from the Vilox checkout for `dev.vilox.mobile`.
+  with the executor project downloaded from Studio for `dev.vilox.mobile`. Select the project's root `build-profile.json5` after configuring signing in DevEco.
   For the Lab HAP, configure [app signing](https://github.com/vilox-io/vilox/blob/main/docs/device-signing-setup.md#signing-an-application-under-test)
   with `harmony.profiles["dev.vilox.lab"]` and its matching certificate and key.
 
@@ -297,21 +349,27 @@ xcodebuild -project app/ios/ViloxLab.xcodeproj -scheme ViloxLab \
 
 For a physical iPhone or iPad, the fixture must be a signed device build,
 because Vilox cover-installs the declared artifact to keep the App fresh.
-Build it with the development team trusted on the device, or export
-`VILOX_IOS_TEAM` so `run.py` passes the same identity.
+Set `VILOX_IOS_TEAM` before invoking `run.py`. For a manual build using
+the same team, generate both the signed app and its IPA.
 
 ```sh
 xcodegen generate --spec app/ios/project.yml
 xcodebuild -project app/ios/ViloxLab.xcodeproj -scheme ViloxLab \
   -sdk iphoneos -destination 'generic/platform=iOS' \
   -derivedDataPath .checks/ios-device CODE_SIGN_STYLE=Automatic \
-  DEVELOPMENT_TEAM=<team id> -allowProvisioningUpdates build
+  DEVELOPMENT_TEAM="${VILOX_IOS_TEAM:?}" -allowProvisioningUpdates build
+python3 -c '
+from pathlib import Path
+from lab_artifacts import ARTIFACTS
+from run import package_ipa
+ipa = Path(ARTIFACTS["ios"]["physical"])
+package_ipa(ipa.with_suffix(".app"), ipa)
+'
 ```
 
-The device artifact is an IPA with the `Payload/` layout. `run.py` packages
-it automatically after the build; doing it by hand means zipping the signed
-bundle under a `Payload` directory, the same layout Vilox validates before
-installing.
+Use `--no-build` only after verifying the current
+`.checks/ios-device/Build/Products/Debug-iphoneos/ViloxLab.ipa` contains
+`Payload/ViloxLab.app/Info.plist` and a valid signed app for that device.
 
 For HarmonyOS, use `--sdk` to override SDK discovery here or `--harmony-sdk`
 when running `run.py`.
@@ -333,6 +391,17 @@ These checks run without a device. Choose the one for your change.
 ```sh
 npm ci --prefix tests
 "$VILOX_RUNTIME/node/bin/node" check.mjs "$VILOX_RUNTIME"
+```
+
+To check a reviewed first-run archive with the same candidate Worker, pass
+the directory extracted from the verified tarball. Run this from the Lab
+checkout. Type checking covers the source root config, example sources and
+extracted config and script. The Worker collects the offline case separately from
+the 65 source cases. The Worker loads the supplied TypeScript during collection.
+
+```sh
+"$VILOX_RUNTIME/node/bin/node" check.mjs "$VILOX_RUNTIME" \
+  --example /path/to/extracted/vilox-lab-example-0.1.0-android
 ```
 
 ## Capture on devices

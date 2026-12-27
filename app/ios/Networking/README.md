@@ -31,6 +31,18 @@ This requires macOS, Swift and Node.js. It starts ephemeral loopback HTTP/2
 peers and runs the production client through normal/nonzero/trailers-only and
 reset-stream responses, missing status, malformed messages, large Unicode
 messages, cancellation, and actual system rejection of an untrusted TLS peer.
+For a DATA response, the NIO checks read the final HEADERS for the RPC status
+and metadata. The separate `../tests/check-urlsession-trailers.py` experiment
+checks HTTP 200 for normal and nonzero replies, the initial status for
+trailers-only, and a transport error for a reset stream.
+
+The cancellation XCTest accepts any thrown error. To verify cancellation and
+peer shutdown together, send a unique `x-lab-probe-id` on `/hold`. After its
+startup line the peer emits JSON events with `probe` and `streamId`. Wait for
+`held`, cancel the task, and require both Swift's `CancellationError` and
+`closed` for the same pair before stopping the client or peer. An earlier
+transport failure keeps its original error.
+
 The TLS peer's temporary certificate is never anchored in the production
 client; a successful captured HTTPS path is device acceptance with a capture CA
 installed as a user certificate, not a macOS unit-test fixture.

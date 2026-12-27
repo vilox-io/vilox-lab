@@ -9,7 +9,17 @@ function attach(server) {
     stream.on('data', data => chunks.push(data));
     stream.on('end', () => {
       const request = Buffer.concat(chunks), path = headers[':path'];
-      if (path === '/hold') return;
+      if (path === '/hold') {
+        // Stream IDs are connection-local. Correlate the close with the same probe request.
+        const probe = headers['x-lab-probe-id'];
+        if (probe) {
+          const streamId = stream.id;
+          const report = event => process.stdout.write(JSON.stringify({event, probe, streamId}) + '\n');
+          stream.once('close', () => report('closed'));
+          report('held');
+        }
+        return;
+      }
       if (path === '/trailers-only') {
         stream.respond({ ':status': 200, 'content-type': 'application/grpc', 'grpc-status': '7',
           'grpc-message': 'trailers%20only', 'x-final': 'trailers-only' }, {endStream: true});

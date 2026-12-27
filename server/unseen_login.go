@@ -13,6 +13,7 @@ import (
 )
 
 const unseenMinLength = 6
+const unseenSubmitRoute = "POST /api/scene/submit"
 
 type unseenMaterial struct {
 	Run           string
@@ -32,18 +33,21 @@ type unseenSource struct {
 }
 
 type unseenSubmission struct {
-	Sequence     int          `json:"sequence"`
-	Account      string       `json:"account"`
-	PasswordHash string       `json:"passwordHash"`
-	Timestamp    string       `json:"timestamp"`
-	Source       unseenSource `json:"source"`
-	Outcome      string       `json:"outcome"`
+	Sequence         int          `json:"sequence"`
+	ResponseSequence int          `json:"responseSequence"`
+	Account          string       `json:"account"`
+	PasswordHash     string       `json:"passwordHash"`
+	Timestamp        string       `json:"timestamp"`
+	Source           unseenSource `json:"source"`
+	Outcome          string       `json:"outcome"`
+	Status           int          `json:"status"`
 }
 
 type unseenRun struct {
 	Variant       int
 	VariantSet    bool
-	Submissions   []unseenSubmission
+	Submissions   []*unseenSubmission
+	responses     int
 	WelcomeIssued bool
 }
 
@@ -119,7 +123,7 @@ type unseenCopy struct {
 
 func (l *Lab) registerUnseen(m *http.ServeMux) {
 	m.HandleFunc("GET /api/scene/config", l.unseenSceneConfig)
-	m.HandleFunc("POST /api/scene/submit", l.unseenSubmit)
+	m.HandleFunc(unseenSubmitRoute, l.unseenSubmit)
 	m.HandleFunc("GET /qa/unseen-login/material", l.unseenMaterialHandler)
 	m.HandleFunc("GET /qa/unseen-login/verify", l.unseenVerify)
 }
@@ -256,13 +260,27 @@ func (l *Lab) unseenConfigFor(run string, variant int) unseenConfig {
 	}
 }
 
-func (l *Lab) unseenRunLocked(run string) *unseenRun {
-	if state := l.unseenRuns[run]; state != nil {
-		return state
+// Keep arrival order even when a request is delayed or fails before decoding.
+func (state *unseenRun) beginSubmission(rec *Request, address string) *unseenSubmission {
+	submission := &unseenSubmission{
+		Sequence:  len(state.Submissions) + 1,
+		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+		Source:    unseenSource{Client: rec.Client, Run: rec.Run, Address: address, Protocol: rec.Proto},
+		Outcome:   "pending",
 	}
-	state := &unseenRun{}
-	l.unseenRuns[run] = state
-	return state
+	state.Submissions = append(state.Submissions, submission)
+	return submission
+}
+
+func (state *unseenRun) finishSubmission(submission *unseenSubmission, status int) {
+	if status != 0 {
+		state.responses++
+		submission.ResponseSequence = state.responses
+		submission.Status = status
+	}
+	if submission.Outcome == "pending" {
+		submission.Outcome = "interrupted"
+	}
 }
 
 func (l *Lab) assignUnseenVariantLocked(state *unseenRun, client string) int {
@@ -287,9 +305,8 @@ func (l *Lab) unseenSceneConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	state := l.unseenRunLocked(run)
-	variant := l.assignUnseenVariantLocked(state, r.Header.Get("X-Lab-Client"))
+	variant := l.assignUnseenVariantLocked(&currentRequest(r).unseen, r.Header.Get("X-Lab-Client"))
+	l.mu.Unlock()
 	writeJSON(w, http.StatusOK, l.unseenConfigFor(run, variant))
 }
 
@@ -375,42 +392,31 @@ func (l *Lab) unseenSubmit(w http.ResponseWriter, r *http.Request) {
 	page, reference, rawDigest, validBody := parseUnseenSubmit(data)
 	digest := strings.ToLower(strings.TrimSpace(rawDigest))
 	validDigest := isHexDigest(digest)
-	storedHash := ""
-	if validDigest {
-		storedHash = digest
-	}
-	client := r.Header.Get("X-Lab-Client")
 	material := l.unseenMaterialFor(run)
+	req := currentRequest(r)
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	state := l.unseenRunLocked(run)
-	source := unseenSource{
-		Client:   client,
-		Run:      run,
-		Address:  r.RemoteAddr,
-		Protocol: r.Proto,
+	submission := req.submission
+	// A mistyped reference can itself be a protected input.
+	if reference == material.Account {
+		submission.Account = reference
 	}
-	record := func(account, hash, outcome string) {
-		state.Submissions = append(state.Submissions, unseenSubmission{
-			Sequence:     len(state.Submissions) + 1,
-			Account:      account,
-			PasswordHash: hash,
-			Timestamp:    time.Now().UTC().Format(time.RFC3339Nano),
-			Source:       source,
-			Outcome:      outcome,
-		})
+	if validDigest {
+		submission.PasswordHash = digest
 	}
 	if !validBody || !validDigest {
-		record(reference, storedHash, "invalid")
+		submission.Outcome = "invalid"
+		l.mu.Unlock()
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "valid page, ref and sha256 digest required"})
 		return
 	}
 	if page != material.Suffix {
-		record(reference, storedHash, "scene_mismatch")
+		submission.Outcome = "scene_mismatch"
+		l.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "scene mismatch"})
 		return
 	}
-	variant := l.assignUnseenVariantLocked(state, client)
+	state := &req.unseen
+	variant := l.assignUnseenVariantLocked(state, req.record.Client)
 	copy := unseenCopyFor(variant, material.Suffix)
 	acceptedHash := unseenDigest(material.Salt, material.AcceptedValue)
 
@@ -435,7 +441,8 @@ func (l *Lab) unseenSubmit(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	record(reference, digest, outcome)
+	submission.Outcome = outcome
+	l.mu.Unlock()
 	writeJSON(w, status, response)
 }
 
@@ -448,12 +455,14 @@ func (l *Lab) unseenVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	material := l.unseenMaterialFor(run)
 	l.mu.Lock()
-	state := l.unseenRuns[run]
 	submissions := []unseenSubmission{}
 	variant := -1
 	welcomeIssued := false
-	if state != nil {
-		submissions = append(submissions, state.Submissions...)
+	if data := l.runs[run]; data != nil {
+		state := &data.unseen
+		for _, submission := range state.Submissions {
+			submissions = append(submissions, *submission)
+		}
 		if state.VariantSet {
 			variant = state.Variant
 		}
@@ -469,6 +478,10 @@ func (l *Lab) unseenVerify(w http.ResponseWriter, r *http.Request) {
 	orderMatches := len(submissions) >= 2 &&
 		submissions[0].PasswordHash == expected[0] &&
 		submissions[1].PasswordHash == expected[1]
+	outcomesMatch := exactlyTwo &&
+		submissions[0].ResponseSequence == 1 && submissions[1].ResponseSequence == 2 &&
+		submissions[0].Outcome == "rejected" && submissions[0].Status == http.StatusUnauthorized &&
+		submissions[1].Outcome == "accepted" && submissions[1].Status == http.StatusOK
 	uniqueHashes := map[string]bool{}
 	accountsMatch := len(submissions) > 0
 	sourcesRecorded := len(submissions) > 0
@@ -484,7 +497,7 @@ func (l *Lab) unseenVerify(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	noDuplicates := len(uniqueHashes) == len(submissions)
-	ok := exactlyTwo && orderMatches && noDuplicates && accountsMatch && sourcesRecorded && welcomeIssued
+	ok := exactlyTwo && orderMatches && outcomesMatch && noDuplicates && accountsMatch && sourcesRecorded && welcomeIssued
 	var variantValue any
 	if variant >= 0 {
 		variantValue = variant
@@ -502,6 +515,7 @@ func (l *Lab) unseenVerify(w http.ResponseWriter, r *http.Request) {
 		"checks": map[string]bool{
 			"exactlyTwo":      exactlyTwo,
 			"orderMatches":    orderMatches,
+			"outcomesMatch":   outcomesMatch,
 			"noDuplicates":    noDuplicates,
 			"accountsMatch":   accountsMatch,
 			"sourcesRecorded": sourcesRecorded,

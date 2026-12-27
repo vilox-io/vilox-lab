@@ -748,13 +748,14 @@ struct NetworkScreen {
     } catch (e) { this.sse = 'SSE: error'; }
   }
 
-  async doGrpc(): Promise<void> {
+  async doGrpc(cancellation: LabRequestCancellation): Promise<void> {
     this.grpcFacts = 'gRPC wire facts: pending';
     try {
-      const reply = await labGrpcEcho('hello');
+      const reply = await labGrpcEcho('hello', cancellation);
       this.grpc = 'gRPC: ' + reply.message;
       this.grpcFacts = labGrpcFacts(reply);
     } catch (e) {
+      if (cancellation.cancelled) { return; }
       this.grpc = 'gRPC: error';
       this.grpcFacts = 'gRPC wire facts: decode/request failed: ' + (e as Error).message;
     }
@@ -787,7 +788,9 @@ struct NetworkScreen {
         }
         Button('REST').id('lab-net-rest').onClick(() => { this.track(() => this.doRest()); })
         if (this.rest.length > 0) { Text(this.rest).id('lab-net-rest-result') }
-        Button('gRPC').id('lab-net-grpc').onClick(() => { this.track(() => this.doGrpc()); })
+        Button('gRPC').id('lab-net-grpc').onClick(() => {
+          this.track((cancellation: LabRequestCancellation) => this.doGrpc(cancellation));
+        })
         if (this.grpc.length > 0) { Text(this.grpc).id('lab-net-grpc-result') }
         if (this.grpcFacts.length > 0) { Text(this.grpcFacts).id('lab-net-grpc-facts') }
         Button('WebSocket').id('lab-net-ws').onClick(() => { this.track(() => this.doWs()); })

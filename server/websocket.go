@@ -64,6 +64,7 @@ func (l *Lab) websocket(w http.ResponseWriter, r *http.Request) {
 	}
 	var message []byte
 	var messageOp byte
+	run := currentRequest(r)
 	for {
 		fin, op, payload, err := readWSFrame(rw.Reader)
 		if err != nil {
@@ -91,7 +92,8 @@ func (l *Lab) websocket(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			l.mu.Lock()
-			l.wsMessages++
+			run.wsMessages++
+			run.total.wsMessages++
 			l.mu.Unlock()
 			if writeWSFrame(rw.Writer, messageOp, append([]byte("echo:"), message...)) != nil {
 				return

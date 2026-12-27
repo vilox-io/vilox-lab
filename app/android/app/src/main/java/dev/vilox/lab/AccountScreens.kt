@@ -27,10 +27,12 @@ object LabAccount {
     }
 }
 
+private data class AccountDetails(val displayName: String, val tier: String, val badge: String?)
+
 /** Business subpages reuse the login form and the common Lab network client. */
 @Composable
 fun AccountScreen(route: String) {
-    var loaded by remember { mutableStateOf<JSONObject?>(null) }
+    var loaded by remember { mutableStateOf<AccountDetails?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
     var items by remember { mutableStateOf<List<String>?>(null) }
@@ -46,7 +48,13 @@ fun AccountScreen(route: String) {
             if (route == "search") {
                 val results = body.getJSONArray("items")
                 items = (0 until results.length()).map { results.getString(it) }
-            } else loaded = body
+            } else {
+                val name = body.get("displayName") as String
+                val tier = body.get("tier") as String
+                val badge = if (route == "profile") body.get("badge") as String else null
+                require(name.isNotEmpty() && tier.isNotEmpty() && badge != "")
+                loaded = AccountDetails(name, tier, badge)
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = "Network error" }
         finally { busy = false }
@@ -73,10 +81,10 @@ fun AccountScreen(route: String) {
                 }
             }
         } else {
-            loaded?.let { body ->
-                Text("Hello, ${body.getString("displayName")}", Modifier.id("lab-account-name"))
-                Text("Tier: ${body.getString("tier")}", Modifier.id("lab-account-tier"))
-                if (route == "profile") Text(body.getString("badge"), Modifier.id("lab-profile-badge"))
+            loaded?.let { details ->
+                Text("Hello, ${details.displayName}", Modifier.id("lab-account-name"))
+                Text("Tier: ${details.tier}", Modifier.id("lab-account-tier"))
+                details.badge?.let { Text(it, Modifier.id("lab-profile-badge")) }
             }
             if (route == "account") {
                 Button(onClick = { LabState.push("profile") }, Modifier.id("lab-account-profile")) { Text("Profile") }

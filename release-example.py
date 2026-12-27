@@ -16,14 +16,11 @@ import tarfile
 import tempfile
 import zipfile
 
+from lab_artifacts import EXAMPLE_CASE, PLATFORM_ARTIFACTS, check_android_package, render_config
+
 
 ROOT = Path(__file__).resolve().parent
-PLATFORMS = ("android", "ios", "harmony")
-PLATFORM_ARTIFACTS = {
-    "android": "apps/app-webviewAcceptance.apk",
-    "ios": "apps/ViloxLab.app",
-    "harmony": "apps/entry-default-unsigned.hap",
-}
+PLATFORMS = tuple(PLATFORM_ARTIFACTS)
 SCHEMA_VERSION = 1
 SEMVER = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
@@ -131,6 +128,7 @@ def validate_artifact(root, platform, app_id):
                     fail("Android APK has no AndroidManifest.xml")
         except zipfile.BadZipFile as error:
             raise ValueError(f"Invalid Android APK: {artifact}") from error
+        check_android_package(artifact, app_id)
         return
     if platform == "harmony":
         if not artifact.is_file() or artifact.stat().st_size == 0:
@@ -188,6 +186,14 @@ def validate_artifact(root, platform, app_id):
         fail("iOS simulator app has no ad hoc code signature")
 
 
+def validate_example_case(root, value):
+    if value != EXAMPLE_CASE:
+        fail(f"Expected the offline case at {EXAMPLE_CASE}")
+    path = checked_child(root, PurePosixPath(EXAMPLE_CASE).parts, "example case")
+    if not path.is_file() or path.stat().st_size > (2 << 20) or not path.read_bytes().strip():
+        fail(f"Expected a non-empty offline case of at most 2 MiB at {EXAMPLE_CASE}")
+
+
 def load_example(example_dir):
     try:
         root = example_dir.expanduser().resolve(strict=True)
@@ -210,13 +216,7 @@ def load_example(example_dir):
     name = descriptor.get("name")
     if not isinstance(name, str) or not name.strip():
         fail("example.json has no workspace name")
-    case_relative = safe_relative(descriptor.get("case"), "example.json case")
-    if (len(case_relative.parts) < 2 or case_relative.parts[0] != "cases"
-            or not case_relative.name.endswith(".vilox.ts")):
-        fail("example.json case must be a .vilox.ts file under cases/")
-    case_path = checked_child(root, case_relative.parts, "example case")
-    if not case_path.is_file():
-        fail(f"example.json case does not exist: {case_relative}")
+    validate_example_case(root, descriptor.get("case"))
     apps = descriptor.get("apps")
     if not isinstance(apps, dict) or not apps:
         fail("example.json must declare at least one platform application")
@@ -227,35 +227,9 @@ def load_example(example_dir):
     return {
         "root": root,
         "name": name.strip(),
-        "case": case_relative.as_posix(),
+        "case": EXAMPLE_CASE,
         "apps": apps,
     }
-
-
-def render_config(platform, app_id):
-    validate_app_id(app_id)
-    if platform == "android":
-        block = f"    android: {{ id, artifact: {{ simulator: '{PLATFORM_ARTIFACTS[platform]}' }} }},"
-    elif platform == "ios":
-        block = f"    ios: {{ id, artifact: {{ simulator: '{PLATFORM_ARTIFACTS[platform]}' }} }},"
-    else:
-        block = (
-            "    harmony: {\n"
-            "      id,\n"
-            "      abilityName: 'EntryAbility',\n"
-            "      launchType: 'singleton',\n"
-            f"      artifact: {{ simulator: '{PLATFORM_ARTIFACTS[platform]}' }},\n"
-            "    },"
-        )
-    return (
-        "import { defineConfig } from '@vilox/test';\n\n"
-        f"const id = '{app_id}';\n\n"
-        "export default defineConfig({\n"
-        "  app: {\n"
-        f"{block}\n"
-        "  },\n"
-        "});\n"
-    )
 
 
 def write_workspace(example, platform, version, workspace):
@@ -282,7 +256,7 @@ def write_workspace(example, platform, version, workspace):
         json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     (root / "vilox.config.ts").write_text(
-        render_config(platform, example["apps"][platform]), encoding="utf-8"
+        render_config([platform], example["apps"][platform]), encoding="utf-8"
     )
     return root
 
@@ -456,12 +430,9 @@ def validate_workspace(root, platform, version, entry):
     }
     if json.loads(manifest_path.read_text(encoding="utf-8")) != expected_manifest:
         fail("Archive example.json differs from release metadata")
-    if config_path.read_text(encoding="utf-8") != render_config(platform, entry["appId"]):
+    if config_path.read_text(encoding="utf-8") != render_config([platform], entry["appId"]):
         fail("Archive vilox.config.ts differs from its platform")
-    case_relative = safe_relative(entry["workspace"]["case"], "workspace case")
-    case_path = root.joinpath(*case_relative.parts)
-    if case_path.is_symlink() or not case_path.is_file():
-        fail("Archive is missing its offline case")
+    validate_example_case(root, entry["workspace"]["case"])
     artifact_relative = PurePosixPath(entry["artifact"])
     if entry["artifact"] != PLATFORM_ARTIFACTS[platform]:
         fail("Archive artifact differs from the Lab platform artifact")
@@ -485,7 +456,7 @@ def validate_workspace(root, platform, version, entry):
     expected_files = {
         "example.json",
         "vilox.config.ts",
-        case_relative.as_posix(),
+        EXAMPLE_CASE,
     } | artifact_files
     if files != expected_files:
         fail(f"{platform} archive contains unexpected files")
@@ -548,10 +519,8 @@ def validate_release_metadata(metadata, expected_version, expected_platforms):
                 or workspace["manifest"] != "example.json"
                 or workspace["config"] != "vilox.config.ts"):
             fail(f"Invalid workspace manifest metadata for {platform}")
-        case_relative = safe_relative(workspace["case"], f"{platform} case")
-        if (len(case_relative.parts) < 2 or case_relative.parts[0] != "cases"
-                or not case_relative.name.endswith(".vilox.ts")):
-            fail(f"Invalid case path for {platform}")
+        if workspace["case"] != EXAMPLE_CASE:
+            fail(f"Expected the {platform} offline case at {EXAMPLE_CASE}")
         if entry["artifact"] != PLATFORM_ARTIFACTS[platform]:
             fail(f"Invalid artifact path for {platform}")
         archive = entry["archive"]
@@ -654,8 +623,11 @@ def release_notes(version, metadata):
     lines = [
         f"Vilox Lab offline example {version}.",
         "",
-        "Each platform archive is a standalone simulator workspace with the offline nickname case. "
-        "Lab releases are versioned independently from Vilox.",
+        f"Each simulator archive runs the nickname case at `{EXAMPLE_CASE}` without a Lab backend. "
+        "The 65 source cases and signed iPhone build are separate.",
+        "",
+        f"Pin Lab version `{version}` for a reviewed Vilox build. Adding a platform uses the installed "
+        "version by default. An explicit version change updates all installed platforms together.",
         "",
     ]
     for platform in PLATFORMS:
@@ -663,7 +635,13 @@ def release_notes(version, metadata):
         if entry:
             archive = entry["archive"]
             lines.append(f"- `{platform}`: `{archive['name']}` (`sha256 {archive['sha256']}`)")
-    lines.extend(["", "Verify downloads with `SHA256SUMS` before extracting a workspace.", ""])
+    lines.extend([
+        "",
+        f"Run `python3 release-example.py verify --release DIR --version {version}` to check "
+        "the archives and `SHA256SUMS` before extraction. "
+        "Android verification uses aapt2 from SDK Build Tools 36.0.0.",
+        "",
+    ])
     return "\n".join(lines)
 
 

@@ -169,13 +169,19 @@ public enum LabGRPC {
         guard ["http", "https"].contains(url.scheme), let host = url.host else { throw URLError(.badURL) }
         let secure = url.scheme == "https", port = url.port ?? (secure ? 443 : 80)
         let deadline = NIODeadline.now() + .seconds(10)
-        let connection = try await connectDirect(url: url, host: host, port: port, secure: secure)
-        defer { connection.close(promise: nil) }
+        let loop = group.next()
+        let response = loop.makePromise(of: LabGRPCResponse.self)
+        let handler = UnaryResponse(response)
         return try await withTaskCancellationHandler(operation: {
-            try Task.checkCancellation()
-            let response = connection.eventLoop.makePromise(of: LabGRPCResponse.self)
-            let handler = UnaryResponse(response)
             do {
+                try Task.checkCancellation()
+                let connection = try await bootstrap(loop: loop, secure: secure, host: host)
+                    .channelInitializer { channel in
+                        // Install teardown before connecting, including while waiting for TLS.
+                        response.futureResult.whenComplete { _ in channel.close(promise: nil) }
+                        return addHTTP2(channel, secure: secure)
+                    }
+                    .connect(host: host, port: port).get()
                 let stream = try await connection.eventLoop.flatSubmit {
                     do {
                         let multiplexer = try connection.pipeline.syncOperations.handler(type: HTTP2StreamMultiplexer.self)
@@ -189,9 +195,9 @@ public enum LabGRPC {
                     } catch { return connection.eventLoop.makeFailedFuture(error) }
                 }.get()
                 let timeout = stream.eventLoop.scheduleTask(deadline: deadline) {
-                    handler.finish(.failure(LabGRPCError.timeout)); connection.close(promise: nil)
+                    handler.finish(.failure(LabGRPCError.timeout))
                 }
-                defer { timeout.cancel() }
+                response.futureResult.whenComplete { _ in timeout.cancel() }
                 try Task.checkCancellation()
                 var requestHeaders = HTTPHeaders(headers.map { ($0.key, $0.value) })
                 requestHeaders.replaceOrAdd(name: "host", value: url.port == nil ? host : "\(host):\(port)")
@@ -211,15 +217,16 @@ public enum LabGRPC {
                 stream.write(HTTPClientRequestPart.head(head), promise: nil)
                 stream.write(HTTPClientRequestPart.body(.byteBuffer(frame)), promise: nil)
                 try await stream.writeAndFlush(HTTPClientRequestPart.end(nil)).get()
-                return try await response.futureResult.get()
             } catch {
-                handler.finish(.failure(error)); throw error
+                handler.finish(.failure(error))
             }
-        }, onCancel: { connection.close(promise: nil) })
+            // All outcomes use the first result on the event loop, including cancellation before close.
+            return try await response.futureResult.get()
+        }, onCancel: { handler.finish(.failure(CancellationError())) })
     }
 
-    private static func bootstrap(secure: Bool, host: String) throws -> NIOTSConnectionBootstrap {
-        var bootstrap = NIOTSConnectionBootstrap(group: group).connectTimeout(.seconds(10))
+    private static func bootstrap(loop: EventLoop, secure: Bool, host: String) -> NIOTSConnectionBootstrap {
+        var bootstrap = NIOTSConnectionBootstrap(group: loop).connectTimeout(.seconds(10))
             .channelOption(NIOTSChannelOptions.waitForActivity, value: false)
         if secure {
             let tls = NWProtocolTLS.Options()
@@ -235,12 +242,6 @@ public enum LabGRPC {
         return validation.flatMap {
             channel.configureHTTP2Pipeline(mode: .client, inboundStreamInitializer: nil).map { _ in () }
         }
-    }
-
-    private static func connectDirect(url: URL, host: String, port: Int, secure: Bool) async throws -> Channel {
-        try await bootstrap(secure: secure, host: host)
-            .channelInitializer { addHTTP2($0, secure: secure) }
-            .connect(host: host, port: port).get()
     }
 }
 
