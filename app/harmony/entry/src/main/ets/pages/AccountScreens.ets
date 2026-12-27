@@ -45,8 +45,13 @@ export struct AccountScreen {
         undefined, LabAccount.token);
       if (response.code !== 200) { this.error = 'HTTP ' + response.code; return; }
       const body = JSON.parse(response.body) as AccountDetails;
+      if (typeof body.displayName !== 'string' || body.displayName.length === 0 ||
+        typeof body.tier !== 'string' || body.tier.length === 0 ||
+        (this.route === 'profile' && (typeof body.badge !== 'string' || body.badge.length === 0))) {
+        throw new Error('LAB_ACCOUNT_RESPONSE_INVALID');
+      }
       this.displayName = body.displayName; this.tier = body.tier;
-      if (body.badge !== undefined) { this.badge = body.badge; }
+      if (this.route === 'profile' && body.badge !== undefined) { this.badge = body.badge; }
     } catch (error) { this.error = 'Network error'; }
     finally { this.busy = false; }
   }

@@ -9,12 +9,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const lab = dirname(fileURLToPath(import.meta.url));
-if (process.argv.length !== 3) {
-  console.error('Usage: node check.mjs /absolute/path/to/vilox-runtime');
+if (process.argv.length !== 3 && !(process.argv.length === 5 && process.argv[3] === '--example')) {
+  console.error('Usage: node check.mjs /absolute/path/to/vilox-runtime [--example unpacked-workspace]');
   process.exit(2);
 }
 const worker = join(resolve(process.argv[2]), 'worker');
 const requireWorker = createRequire(join(worker, 'package.json'));
+const example = process.argv.length === 5 ? resolve(process.argv[4]) : undefined;
+const exampleCase = 'cases/first-run.vilox.ts';
 // Enumerate the same tracked case files as packaging/acceptance.py collect,
 // rooted at the Lab checkout so testIds match the acceptance inventory.
 const gitEntries = (options) => execFileSync('git', ['-C', lab, 'ls-files', '-z', ...options, '--', 'tests/*.vilox.ts'], { encoding: 'utf8' })
@@ -45,8 +47,13 @@ const workspace = {
 
 function typecheck() {
   const ts = requireWorker('typescript');
+  const rootNames = [
+    ...entries, 'tests/lab.ts', 'tests/vilox.config.ts', 'tests/author-api.typecheck.ts',
+    'vilox.config.ts', 'example/vilox.config.ts', 'example/first-run.ts',
+  ].map(name => join(lab, name));
+  if (example) rootNames.push(join(example, 'vilox.config.ts'), join(example, exampleCase));
   const program = ts.createProgram({
-    rootNames: [...entries, 'tests/lab.ts', 'tests/vilox.config.ts', 'tests/author-api.typecheck.ts'].map(name => join(lab, name)),
+    rootNames,
     options: {
       strict: true, noEmit: true,
       target: ts.ScriptTarget.ES2023,
@@ -69,19 +76,16 @@ function typecheck() {
   }
 }
 
-async function collect(directory) {
+async function collectSnapshot(directory, request) {
   const input = join(directory, 'collect-input.json');
   const output = join(directory, 'snapshot.json');
-  await writeFile(input, JSON.stringify({
-    root: lab, entryPoints: entries,
-    config: { labPreparation: preparation, workspaceSnapshot: workspace },
-  }));
+  await writeFile(input, JSON.stringify(request));
   // Do not inherit any Engine socket/token or preload options from the host.
-  const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG'].filter(key => process.env[key] !== undefined)
+  const env = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'GOMAXPROCS'].filter(key => process.env[key] !== undefined)
     .map(key => [key, process.env[key]]));
   const runner = join(worker, 'dist', 'runner.js');
   const result = spawnSync(process.execPath, [runner, 'collect', input, output], {
-    cwd: lab, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+    cwd: request.root, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -95,13 +99,20 @@ async function collect(directory) {
       const { collect } = await import(${JSON.stringify(pathToFileURL(runner).href)});
       try { await collect(${JSON.stringify(input)}, ${JSON.stringify(join(directory, 'diagnostic-snapshot.json'))}); }
       catch (error) { console.error(error?.stack ?? error); process.exitCode = 1; }
-    `], { cwd: lab, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+    `], { cwd: request.root, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
     if (diagnostic.error) process.stderr.write(String(diagnostic.error) + '\n');
     process.stderr.write(diagnostic.stdout ?? '');
     process.stderr.write(diagnostic.stderr ?? '');
     throw new Error('LAB_REAL_COLLECTION_FAILED: exit ' + result.status);
   }
-  const snapshot = JSON.parse(await readFile(output, 'utf8'));
+  return JSON.parse(await readFile(output, 'utf8'));
+}
+
+async function collect(directory) {
+  const snapshot = await collectSnapshot(directory, {
+    root: lab, entryPoints: entries,
+    config: { labPreparation: preparation, workspaceSnapshot: workspace },
+  });
   assert.ok(snapshot.manifest.length > 0, 'the Lab author entries must register cases');
   assert.deepEqual(snapshot.config.labPreparation, preparation, 'preparation must survive the actual frozen snapshot');
   assert.deepEqual(snapshot.config.workspaceSnapshot, workspace, 'host backend scope must survive the snapshot');
@@ -225,12 +236,23 @@ try {
   assert.ok(Number(process.versions.node.split('.')[0]) >= 24, 'use the product Node 24 runtime');
   await access(join(worker, 'dist', 'runner.js'));
   await access(join(worker, 'dist', 'index.d.ts'));
+  if (example) {
+    const manifest = JSON.parse(await readFile(join(example, 'example.json'), 'utf8'));
+    assert.equal(manifest.case, exampleCase, 'unexpected offline example case path');
+  }
   typecheck();
   directory = await mkdtemp(join(tmpdir(), 'vilox-lab-check-'));
   const snapshot = await collect(directory);
+  let firstRun;
+  if (example) {
+    const exampleDirectory = await mkdtemp(join(directory, 'example-'));
+    const offline = await collectSnapshot(exampleDirectory, { root: example, entryPoints: [exampleCase] });
+    assert.deepEqual(offline.manifest.map(test => test.file), [exampleCase]);
+    firstRun = { file: exampleCase, testId: offline.manifest[0].testId };
+  }
   const checks = await preparationChecks(directory);
   console.log(JSON.stringify({
-    typecheck: 'passed', realCollection: 'passed', preparationChecks: checks,
+    typecheck: 'passed', realCollection: 'passed', preparationChecks: checks, firstRun,
     testCount: snapshot.manifest.length,
     tests: snapshot.manifest.map(test => ({
       testId: test.testId, title: test.title, file: test.file,

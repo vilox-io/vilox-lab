@@ -121,7 +121,7 @@ screens:
     title: Startup
     elements:
       - { id: lab-startup-start, kind: button, behaviour: Previews the same in-app startup flow used by labStartup=on on cold launch. }
-      - { id: lab-startup-overlay, kind: overlay, behaviour: Visible during the 2000ms application startup scenario. }
+      - { id: lab-startup-overlay, kind: overlay, behaviour: "In preview and on cold launch, entering the 'showing' state starts a 6000ms timer for automatic completion." }
       - { id: lab-startup-skip, kind: button, behaviour: Cancels pending completion and dismisses the overlay. }
       - { id: lab-startup-state, kind: text, text: "Startup: ready | Startup: showing | Startup: skipped | Startup: completed" }
       - { id: lab-startup-content, kind: container, behaviour: Visible after the startup overlay closes. }

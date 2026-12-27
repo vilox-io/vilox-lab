@@ -12,22 +12,20 @@ import subprocess
 import tempfile
 import zipfile
 
-from run import ARTIFACTS, build_fixtures
+from lab_artifacts import (EXAMPLE_CASE, PLATFORM_ARTIFACTS, SIMULATOR_ARTIFACTS,
+                           android_tools, check_android_package, render_config)
+from run import build_fixtures
 
 
 LAB = Path(__file__).resolve().parent
 APP_ID = "dev.vilox.lab"
-CASE = "cases/first-run.vilox.ts"
 
 
 def verify_android(apk):
-    sdk = Path(os.environ.get("ANDROID_HOME", Path.home() / "Android/sdk"))
-    tools = sdk / "build-tools/36.0.0"
-    badging = subprocess.check_output([tools / "aapt2", "dump", "badging", apk], text=True)
-    package = re.search(r"^package: name='([^']+)' versionCode='([1-9][0-9]*)'", badging, re.MULTILINE)
-    if not package or package[1] != APP_ID or "application-debuggable" not in badging.splitlines():
+    version_code, debuggable = check_android_package(apk, APP_ID)
+    if not re.fullmatch(r"[1-9][0-9]*", version_code or "") or not debuggable:
         raise ValueError("Expected the debuggable Lab webviewAcceptance APK with a positive versionCode")
-    subprocess.run([tools / "apksigner", "verify", apk], check=True)
+    subprocess.run([android_tools() / "apksigner", "verify", apk], check=True)
 
 
 def verify_harmony(hap):
@@ -63,20 +61,21 @@ def verify_ios(bundle):
 
 
 def package(workspace):
-    apps = workspace / "apps"
-    apps.mkdir(parents=True)
-    artifacts = {platform: LAB / path for platform, path in ARTIFACTS.items()}
-    apk = shutil.copy2(artifacts["android"], apps)
-    verify_android(apk)
-    hap = shutil.copy2(artifacts["harmony"], apps)
-    verify_harmony(Path(hap))
-    bundle = artifacts["ios"]
-    verify_ios(shutil.copytree(bundle, apps / bundle.name))
+    (workspace / "apps").mkdir(parents=True)
+    verifiers = {"android": verify_android, "ios": verify_ios, "harmony": verify_harmony}
+    for platform, source in SIMULATOR_ARTIFACTS.items():
+        artifact = workspace / PLATFORM_ARTIFACTS[platform]
+        if platform == "ios":
+            shutil.copytree(LAB / source, artifact)
+        else:
+            shutil.copy2(LAB / source, artifact)
+        verifiers[platform](artifact)
 
-    (workspace / "cases").mkdir()
-    shutil.copyfile(LAB / "example/first-run.ts", workspace / CASE)
-    shutil.copyfile(LAB / "example/vilox.config.ts", workspace / "vilox.config.ts")
-    manifest = {"name": "Lab", "case": CASE, "apps": {platform: APP_ID for platform in artifacts}}
+    (workspace / EXAMPLE_CASE).parent.mkdir()
+    shutil.copyfile(LAB / "example/first-run.ts", workspace / EXAMPLE_CASE)
+    config = render_config(SIMULATOR_ARTIFACTS, APP_ID)
+    (workspace / "vilox.config.ts").write_text(config, encoding="utf-8")
+    manifest = {"name": "Lab", "case": EXAMPLE_CASE, "apps": dict.fromkeys(SIMULATOR_ARTIFACTS, APP_ID)}
     (workspace / "example.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
 
@@ -90,7 +89,7 @@ def main():
     if output.exists() and (not output.is_dir() or any(output.iterdir())):
         parser.error("--output must be a new or empty directory")
     if not args.skip_build:
-        targets = [{"platform": platform, "kind": "simulator"} for platform in ARTIFACTS]
+        targets = [{"platform": platform, "kind": "simulator"} for platform in SIMULATOR_ARTIFACTS]
         build_fixtures(args, LAB, targets)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:

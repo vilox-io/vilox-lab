@@ -17,8 +17,6 @@ type Account struct {
 	Counts      map[string]int `json:"counts"`
 }
 
-type accountSession struct{ Run, Username string }
-
 func bearer(r *http.Request) string {
 	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 }
@@ -43,24 +41,25 @@ func (l *Lab) createAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.accounts[body.Run] == nil {
-		l.accounts[body.Run] = map[string]*Account{}
-	}
-	if l.accounts[body.Run][body.Username] != nil {
+	run := l.runLocked(body.Run)
+	if run.accounts[body.Username] != nil {
 		writeJSON(w, 409, map[string]string{"error": "account exists"})
 		return
 	}
 	account := &Account{Username: body.Username, Password: body.Password,
 		DisplayName: body.DisplayName, Tier: body.Tier,
 		Counts: map[string]int{"login": 0, "home": 0, "profile": 0, "search": 0}}
-	l.accounts[body.Run][body.Username] = account
+	run.accounts[body.Username] = account
 	writeJSON(w, 201, account)
 }
 
 func (l *Lab) inspectAccount(w http.ResponseWriter, r *http.Request) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	account := l.accounts[r.URL.Query().Get("run")][r.PathValue("username")]
+	var account *Account
+	if run := l.runs[r.URL.Query().Get("run")]; run != nil {
+		account = run.accounts[r.PathValue("username")]
+	}
 	if account == nil {
 		writeJSON(w, 200, map[string]bool{"exists": false})
 		return
@@ -69,20 +68,19 @@ func (l *Lab) inspectAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *Lab) deleteAccount(w http.ResponseWriter, r *http.Request) {
-	run, username := r.URL.Query().Get("run"), r.PathValue("username")
-	if run == "" {
+	id, username := r.URL.Query().Get("run"), r.PathValue("username")
+	if id == "" {
 		writeJSON(w, 400, map[string]string{"error": "run required"})
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.accounts[run], username)
-	if len(l.accounts[run]) == 0 {
-		delete(l.accounts, run)
-	}
-	for token, session := range l.sessions {
-		if session.Run == run && session.Username == username {
-			delete(l.sessions, token)
+	if run := l.runs[id]; run != nil {
+		delete(run.accounts, username)
+		for token, owner := range run.sessions {
+			if owner == username {
+				delete(run.sessions, token)
+			}
 		}
 	}
 	writeJSON(w, 200, map[string]bool{"deleted": true})
@@ -91,12 +89,13 @@ func (l *Lab) deleteAccount(w http.ResponseWriter, r *http.Request) {
 // Caller holds mu through the response so deletion cannot race a response that
 // claims an account still exists. Tokens are checked against both user and run.
 func (l *Lab) authenticated(w http.ResponseWriter, r *http.Request) *Account {
-	session, ok := l.sessions[bearer(r)]
-	if !ok || session.Run != r.Header.Get("X-Lab-Run") {
+	run := currentRequest(r)
+	username, ok := run.sessions[bearer(r)]
+	if !ok {
 		writeJSON(w, 401, map[string]string{"error": "authentication required"})
 		return nil
 	}
-	account := l.accounts[session.Run][session.Username]
+	account := run.accounts[username]
 	if account == nil {
 		writeJSON(w, 401, map[string]string{"error": "account removed"})
 	}
@@ -147,6 +146,6 @@ func (l *Lab) logout(w http.ResponseWriter, r *http.Request) {
 	if l.authenticated(w, r) == nil {
 		return
 	}
-	delete(l.sessions, bearer(r))
+	delete(currentRequest(r).sessions, bearer(r))
 	writeJSON(w, 200, map[string]bool{"loggedOut": true})
 }

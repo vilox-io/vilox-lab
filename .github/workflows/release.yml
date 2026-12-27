@@ -81,6 +81,11 @@ jobs:
             gh api -H "Accept: application/octet-stream" \
               "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > "$release_dir/$asset_name"
           done < "$RUNNER_TEMP/assets.tsv"
+      - name: Provide aapt2 for Android package identity checks
+        run: |
+          if compgen -G "$RUNNER_TEMP/lab-release/*-android.tar.gz" > /dev/null; then
+            sdkmanager "build-tools;36.0.0"
+          fi
       - name: Verify release metadata and archives
         run: |
           python3 release-example.py verify --release "$RUNNER_TEMP/lab-release" --version "$RELEASE_VERSION"

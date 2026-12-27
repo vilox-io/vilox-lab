@@ -14,23 +14,46 @@ import subprocess
 import sys
 from urllib.parse import urlsplit
 
-
-ARTIFACTS = {
-    "android": "app/android/app/build/outputs/apk/webviewAcceptance/app-webviewAcceptance.apk",
-    "harmony": "app/harmony/entry/build/default/outputs/default/entry-default-unsigned.hap",
-    "ios": ".checks/ios/Build/Products/Debug-iphonesimulator/ViloxLab.app",
-    "ios-device": ".checks/ios-device/Build/Products/Debug-iphoneos/ViloxLab.ipa",
-}
+from lab_artifacts import ARTIFACTS
 
 
-def configure_network(cli, ready, environment):
-    host = urlsplit(ready["deviceOrigin"]).hostname
-    control_host = urlsplit(ready["controlOrigin"]).hostname
-    environment.update(hostsOverrides={**(environment.get("hostsOverrides") or {}), host: control_host},
-                       upstreamCAs=[ready["upstreamCA"]])
-    subprocess.run([*cli, "workspace", "update", "--environment", json.dumps(environment)], check=True,
-                   stdout=subprocess.DEVNULL)
-    subprocess.run([*cli, "env", "hosts", "--hosts", json.dumps([host])], check=True, stdout=subprocess.DEVNULL)
+LAB_STATE = Path.home() / ".vilox" / "lab"
+# Candidate packaging changes --state for every stage. The workspace trusts
+# one persistent public CA, independent of the build directory.
+TLS_DIRECTORY = Path(os.environ.get("VILOX_LAB_TLS_DIR") or LAB_STATE / "tls").expanduser().resolve()
+LAB_HOST = "lab.vilox.test"
+CONTROL_ORIGIN = "http://127.0.0.1:8787"
+
+
+def workspace_network():
+    """Fields for one-time registration of the source Lab workspace."""
+    return {
+        "backendOrigins": [CONTROL_ORIGIN],
+        "captureHosts": [LAB_HOST],
+        "networkEnvironment": {
+            "hostsOverrides": {LAB_HOST: urlsplit(CONTROL_ORIGIN).hostname},
+            "upstreamCAs": [str(TLS_DIRECTORY / "ca.pem")],
+        },
+    }
+
+
+def check_workspace(args, root):
+    workspaces = json.loads(subprocess.check_output([args.vilox, "workspace", "list"], text=True))
+    workspace = next((item for item in workspaces if item["workspaceId"] == args.workspace), None)
+    if (workspace is None or Path(workspace["root"]).resolve() != root
+            or workspace.get("appId") != "lab" or workspace.get("managed")):
+        raise RuntimeError(f"--workspace must refer to the dedicated source Lab workspace rooted at {root}")
+    for field, expected in workspace_network().items():
+        if workspace.get(field) != expected:
+            raise RuntimeError(f"Check {field} in the dedicated Lab workspace (README: Register this Lab directory). "
+                               f"Expected {json.dumps(expected)}")
+
+
+def check_backend(ready):
+    if (not isinstance(ready, dict) or ready.get("controlOrigin") != CONTROL_ORIGIN
+            or ready.get("upstreamCA") != str(TLS_DIRECTORY / "ca.pem")
+            or urlsplit(ready.get("deviceOrigin", "")).hostname != LAB_HOST):
+        raise RuntimeError("Lab backend origins or upstream CA differ from the registered Lab network")
 
 
 def build_fixture(label, command, cwd):
@@ -78,18 +101,15 @@ def build_fixtures(args, root, targets):
     # code. Build every platform this run touches; --no-build is the opt-out
     # for callers that just verified the artifacts themselves.
     kinds = {(target["platform"], target["kind"]) for target in targets}
-    built = set()
     if any(platform == "android" for platform, _ in kinds):
         build_fixture("Android fixture",
                       ["gradle", "-p", "app/android", ":app:assembleWebviewAcceptance", "--no-daemon"],
                       root)
-        built.add("android")
     if any(platform == "harmony" for platform, _ in kinds):
         command = [sys.executable, "app/harmony/build.py"]
         if args.harmony_sdk:
             command += ["--sdk", str(args.harmony_sdk)]
         build_fixture("Harmony fixture", command, root)
-        built.add("harmony")
     if ("ios", "simulator") in kinds:
         build_fixture("iOS simulator fixture",
                       ["xcodegen", "generate", "--spec", "app/ios/project.yml"], root)
@@ -98,7 +118,6 @@ def build_fixtures(args, root, targets):
                        "-sdk", "iphonesimulator", "-destination", "generic/platform=iOS Simulator",
                        "-derivedDataPath", ".checks/ios", "CODE_SIGN_IDENTITY=-", "DEVELOPMENT_TEAM=",
                        "build"], root)
-        built.add("ios")
     if ("ios", "physical") in kinds:
         team = os.environ.get("VILOX_IOS_TEAM", "").strip()
         if not team:
@@ -118,21 +137,17 @@ def build_fixtures(args, root, targets):
         # under Payload/. Vilox unpacks it and validates the bundle identity
         # before cover-installing over whatever the device carries.
         print("Building iOS physical IPA", file=sys.stderr)
-        products = root / ".checks/ios-device/Build/Products/Debug-iphoneos"
-        package_ipa(products / "ViloxLab.app", products / "ViloxLab.ipa")
-        built.add("ios-device")
-    for platform in built:
-        if not (root / ARTIFACTS[platform]).exists():
-            raise RuntimeError(f"{platform} fixture build did not produce {ARTIFACTS[platform]}")
+        ipa = root / ARTIFACTS["ios"]["physical"]
+        package_ipa(ipa.with_suffix(".app"), ipa)
+    for platform, kind in kinds:
+        artifact = ARTIFACTS[platform][kind]
+        if not (root / artifact).exists():
+            raise RuntimeError(f"{platform} {kind} fixture build did not produce {artifact}")
 
 
 def run(args, output):
     root = Path(__file__).resolve().parent
-    workspaces = json.loads(subprocess.check_output([args.vilox, "workspace", "list"], text=True))
-    workspace = next((item for item in workspaces if item["workspaceId"] == args.workspace), None)
-    if workspace is None or Path(workspace["root"]).resolve() != root:
-        raise RuntimeError(f"--workspace must refer to the workspace rooted at {root}")
-    environment = workspace.get("networkEnvironment") or {}
+    check_workspace(args, root)
     if not args.no_build:
         build_fixtures(args, root, resolve_targets([args.vilox], args.devices))
     state = args.state.resolve()
@@ -145,7 +160,7 @@ def run(args, output):
     if args.scene:
         command += ["--scene", args.scene]
 
-    with subprocess.Popen([executable, "--fixture-tls-directory", state / "tls"],
+    with subprocess.Popen([executable, "--fixture-tls-directory", TLS_DIRECTORY],
                           stdout=subprocess.PIPE, text=True) as backend:
         try:
             if not select.select([backend.stdout], [], [], 15)[0]:
@@ -153,7 +168,9 @@ def run(args, output):
             line = backend.stdout.readline()
             if not line:
                 raise RuntimeError("Lab backend exited before reporting readiness")
-            configure_network(cli, json.loads(line), environment)
+            check_backend(json.loads(line))
+            # App builds can take minutes. Recheck the live workspace before submission.
+            check_workspace(args, root)
             completed = subprocess.run(command, stdout=subprocess.PIPE, text=True)
             if completed.stdout:
                 output.write_text(completed.stdout)
@@ -201,8 +218,9 @@ def main():
     parser.add_argument("--case", dest="cases", action="append", required=True,
                         help="Case path relative to the workspace root; repeat for each file")
     parser.add_argument("--scene", help="Mock scene name")
-    parser.add_argument("--state", type=Path, default=Path.home() / ".vilox" / "lab",
-                        help="Persistent local backend directory (default: ~/.vilox/lab)")
+    parser.add_argument("--state", type=Path, default=LAB_STATE,
+                        help="Backend build directory (default: ~/.vilox/lab). "
+                             "Set VILOX_LAB_TLS_DIR for a persistent CA directory (default: ~/.vilox/lab/tls).")
     parser.add_argument("--no-build", action="store_true",
                         help="Skip building the fixture Apps; use only when the declared artifacts are current")
     parser.add_argument("--harmony-sdk", type=Path,

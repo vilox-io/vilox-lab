@@ -1,28 +1,17 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
-
-const maxRecorded = 200
-
-// Request is one recorded request, exposed by GET /qa/state.
-type Request struct {
-	Method string `json:"method"`
-	Path   string `json:"path"`
-	Query  string `json:"query,omitempty"`
-	Proto  string `json:"proto"`
-	Client string `json:"client,omitempty"`
-	Run    string `json:"run,omitempty"`
-	Status int    `json:"status"`
-}
 
 // Fault is a fault-injection rule matched by exact path.
 type Fault struct {
@@ -49,7 +38,7 @@ type Order struct {
 	ID         string      `json:"id"`
 	TotalCents int         `json:"totalCents"`
 	Items      []OrderItem `json:"items"`
-	Run        string      `json:"-"`
+	sequence   int         // creation order across runs for the unfiltered API
 }
 
 // Lab holds all backend state. Everything is deterministic: the only inputs
@@ -62,21 +51,12 @@ type Lab struct {
 	untrustedTLSOrigin string
 	products           []Product
 
-	mu         sync.Mutex
-	unseenKey  string
-	requests   []*Request
-	faults     []*Fault
-	flaky      map[string]int
-	orders     []Order
-	nextOrder  map[string]int
-	logins     int
-	wsMessages int
-	sseStreams int
-	grpcCalls  int
-	accounts   map[string]map[string]*Account
-	sessions   map[string]accountSession
-
-	unseenRuns       map[string]*unseenRun
+	mu               sync.Mutex
+	runs             map[string]*runState
+	total            *history
+	orderSequence    int
+	faults           []*Fault
+	unseenKey        string
 	unseenClientNext map[string]int
 }
 
@@ -113,13 +93,17 @@ func NewLab() *Lab {
 	m.HandleFunc("POST /vilox.lab.v1.Lab/Echo", l.grpcEcho)
 	l.registerWeb(m)
 	m.HandleFunc("GET /qa/state", l.state)
+	m.HandleFunc("DELETE /qa/state", l.deleteRun)
 	m.HandleFunc("GET /qa/orders", func(w http.ResponseWriter, r *http.Request) {
 		run := r.URL.Query().Get("run")
 		if run == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "run required"})
 			return
 		}
-		l.writeOrders(w, run)
+		l.mu.Lock()
+		orders := l.ordersLocked(l.runs[run], false)
+		l.mu.Unlock()
+		writeOrders(w, orders)
 	})
 	m.HandleFunc("POST /qa/reset", func(w http.ResponseWriter, _ *http.Request) {
 		l.reset()
@@ -138,13 +122,10 @@ func NewLab() *Lab {
 func (l *Lab) reset() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.requests, l.faults, l.orders = nil, nil, nil
-	l.flaky = map[string]int{}
-	l.nextOrder = map[string]int{}
-	l.logins, l.wsMessages, l.sseStreams, l.grpcCalls = 0, 0, 0, 0
-	l.accounts = map[string]map[string]*Account{}
-	l.sessions = map[string]accountSession{}
-	l.unseenRuns = map[string]*unseenRun{}
+	l.runs = map[string]*runState{}
+	l.total = &history{counts: map[string]int{}}
+	l.orderSequence = 0
+	l.faults = nil
 	// unseenClientNext persists so consecutive runs still alternate scene variants after a reset.
 }
 
@@ -160,19 +141,10 @@ func (l *Lab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		l.mux.ServeHTTP(w, r)
 		return
 	}
-	rec := &Request{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Proto: r.Proto, Client: r.Header.Get("X-Lab-Client"), Run: r.Header.Get("X-Lab-Run")}
-	l.mu.Lock()
-	l.requests = append(l.requests, rec)
-	if len(l.requests) > maxRecorded {
-		l.requests = l.requests[len(l.requests)-maxRecorded:]
-	}
-	l.mu.Unlock()
+	req := l.beginRequest(r)
+	r = r.WithContext(context.WithValue(r.Context(), requestKey{}, req))
 	sw := &statusWriter{ResponseWriter: w}
-	defer func() {
-		l.mu.Lock()
-		rec.Status = sw.code()
-		l.mu.Unlock()
-	}()
+	defer func() { l.finishRequest(req, sw.code()) }()
 	if strings.HasPrefix(r.URL.Path, "/api/") && l.applyFaults(sw, r) {
 		return
 	}
@@ -236,58 +208,28 @@ func (l *Lab) addFault(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, f)
 }
 
-func (l *Lab) state(w http.ResponseWriter, r *http.Request) {
-	run := r.URL.Query().Get("run")
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	counts := map[string]int{}
-	requests := []Request{}
-	for _, req := range l.requests {
-		if run != "" && req.Run != run {
-			continue
-		}
-		counts[req.Method+" "+req.Path]++
-		requests = append(requests, *req)
-	}
-	faults := []Fault{}
-	for _, f := range l.faults {
-		faults = append(faults, *f)
-	}
-	orders := []Order{}
-	for _, o := range l.orders {
-		if run == "" || o.Run == run {
-			orders = append(orders, o)
-		}
-	}
-	writeJSON(w, 200, map[string]any{
-		"counts": counts, "requests": requests, "logins": l.logins, "orders": orders,
-		"wsMessages": l.wsMessages, "sseStreams": l.sseStreams, "grpcCalls": l.grpcCalls, "faults": faults,
-	})
-}
-
 func (l *Lab) login(w http.ResponseWriter, r *http.Request) {
 	var body struct{ Username, Password string }
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Username == "" {
 		writeJSON(w, 400, map[string]string{"error": "username required"})
 		return
 	}
-	run := r.Header.Get("X-Lab-Run")
+	run := currentRequest(r)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	// A new credential attempt replaces this client's prior authenticated session,
 	// including when the new password is rejected.
-	if prior, ok := l.sessions[bearer(r)]; ok && prior.Run == run {
-		delete(l.sessions, bearer(r))
-	}
-	account := l.accounts[run][body.Username]
+	delete(run.sessions, bearer(r))
+	account := run.accounts[body.Username]
 	if account == nil || account.Password != body.Password {
 		writeJSON(w, 401, map[string]string{"error": "invalid credentials"})
 		return
 	}
-	l.logins++
+	run.logins++
+	run.total.logins++
 	account.Counts["login"]++
 	token := rand.Text()
-	l.sessions[token] = accountSession{Run: run, Username: body.Username}
+	run.sessions[token] = body.Username
 	writeJSON(w, 200, map[string]string{"token": token, "username": body.Username,
 		"displayName": account.DisplayName, "tier": account.Tier})
 }
@@ -340,29 +282,30 @@ func (l *Lab) createOrder(w http.ResponseWriter, r *http.Request) {
 		total += p.PriceCents * it.Qty
 	}
 	l.mu.Lock()
-	run := r.Header.Get("X-Lab-Run")
+	run := currentRequest(r)
 	// Each prepared run owns its order sequence as well as its order list.
 	// Concurrent devices must not change one another's first-order identity.
-	l.nextOrder[run]++
-	o := Order{ID: fmt.Sprintf("O-%04d", l.nextOrder[run]), TotalCents: total, Items: body.Items, Run: run}
-	l.orders = append(l.orders, o)
+	l.orderSequence++
+	o := Order{ID: fmt.Sprintf("O-%04d", len(run.orders)+1), TotalCents: total, Items: body.Items, sequence: l.orderSequence}
+	run.orders = append(run.orders, o)
 	l.mu.Unlock()
 	writeJSON(w, 201, o)
 }
 
 func (l *Lab) listOrders(w http.ResponseWriter, r *http.Request) {
-	l.writeOrders(w, r.Header.Get("X-Lab-Run"))
+	req := currentRequest(r)
+	aggregate := req.record.Run == ""
+	l.mu.Lock()
+	orders := l.ordersLocked(req.runState, aggregate)
+	l.mu.Unlock()
+	if aggregate {
+		sortOrders(orders)
+	}
+	writeOrders(w, orders)
 }
 
-func (l *Lab) writeOrders(w http.ResponseWriter, run string) {
-	l.mu.Lock()
-	out := []Order{}
-	for i := len(l.orders) - 1; i >= 0; i-- {
-		if run == "" || l.orders[i].Run == run {
-			out = append(out, l.orders[i])
-		}
-	}
-	l.mu.Unlock()
+func writeOrders(w http.ResponseWriter, out []Order) {
+	slices.Reverse(out)
 	writeJSON(w, 200, map[string]any{"orders": out})
 }
 
@@ -383,8 +326,9 @@ func (l *Lab) flakyHandler(w http.ResponseWriter, r *http.Request) {
 		fails = 1
 	}
 	l.mu.Lock()
-	l.flaky[key]++
-	n := l.flaky[key]
+	run := currentRequest(r)
+	run.flaky[key]++
+	n := run.flaky[key]
 	l.mu.Unlock()
 	if n <= fails {
 		writeJSON(w, 503, map[string]any{"error": "flaky", "attempt": n})
@@ -403,7 +347,9 @@ func (l *Lab) sse(w http.ResponseWriter, r *http.Request) {
 		interval = 100
 	}
 	l.mu.Lock()
-	l.sseStreams++
+	run := currentRequest(r)
+	run.sseStreams++
+	run.total.sseStreams++
 	l.mu.Unlock()
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Type", "text/event-stream")

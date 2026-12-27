@@ -83,10 +83,10 @@ object Net {
     data class BodyFixtureResult(val summary: String, val facts: String)
 
     /** Ordinary App HTTP, consumed to EOF without retaining the response body. */
-    suspend fun bodyFixture(fixture: BodyFixture): BodyFixtureResult = withContext(Dispatchers.IO) {
+    suspend fun bodyFixture(fixture: BodyFixture): BodyFixtureResult {
         val expectedBytes = 3L * 1024 * 1024
         val target = url("/api/body/${fixture.path}")
-        base.newCall(Request.Builder().url(target).build()).execute().use { response ->
+        return consumeCall(base.newCall(Request.Builder().url(target).build())) { response ->
             val body = response.body ?: throw IOException("missing body")
             val hash = MessageDigest.getInstance("SHA-256")
             var received = 0L
@@ -210,7 +210,7 @@ object Net {
     }
 
     /** Unary /vilox.lab.v1.Lab/Echo, hand-framed: EchoRequest{string message = 1}. */
-    suspend fun grpcEcho(message: String): EchoReply = withContext(Dispatchers.IO) {
+    suspend fun grpcEcho(message: String): EchoReply {
         val text = message.toByteArray()
         val msg = ByteArrayOutputStream().apply { write(0x0A); writeVarint(text.size); write(text) }.toByteArray()
         val frame = ByteArray(5 + msg.size)
@@ -221,13 +221,17 @@ object Net {
             .header("TE", "trailers")
             .post(frame.toRequestBody(GRPC))
             .build()
-        (if (LabConfig.server.startsWith("http://")) h2 else base).newCall(request).execute().use { res ->
+        val client = if (LabConfig.server.startsWith("http://")) h2 else base
+        return consumeCall(client.newCall(request)) { res ->
             // OkHttp preserves the prior-knowledge mode in cleartext HTTP/2 responses.
             if (res.code != 200 || res.protocol !in setOf(Protocol.HTTP_2, Protocol.H2_PRIOR_KNOWLEDGE)) {
                 throw IOException("gRPC requires successful HTTP/2: status=${res.code}, protocol=${res.protocol}")
             }
             val bytes = res.body?.bytes() ?: ByteArray(0)
-            val status = res.trailers()["grpc-status"] ?: res.header("grpc-status")
+            // Only a trailers-only error can carry terminal status in the initial HEADERS.
+            val trailers = res.trailers()
+            val terminal = if (bytes.isEmpty() && trailers.size == 0) res.headers else trailers
+            val status = terminal["grpc-status"] ?: throw IOException("missing grpc-status")
             if (status != "0") throw IOException("grpc-status $status")
             if (bytes.size < 5) throw IOException("empty gRPC reply")
             val size = java.nio.ByteBuffer.wrap(bytes, 1, 4).int

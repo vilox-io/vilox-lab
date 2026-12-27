@@ -75,7 +75,13 @@ struct AccountScreen: View {
             let (code, data) = try await Net.get(route == "account" ? "/api/account" : "/api/profile",
                 token: state.account?.token ?? "")
             guard code == 200 else { error = "HTTP \(code)"; return }
-            details = try JSONDecoder().decode(AccountDetails.self, from: data)
+            let account = try JSONDecoder().decode(AccountDetails.self, from: data)
+            guard !account.displayName.isEmpty, !account.tier.isEmpty,
+                  route != "profile" || account.badge?.isEmpty == false else {
+                error = "Network error"
+                return
+            }
+            details = account
         } catch { if !Task.isCancelled { self.error = "Network error" } }
     }
 
