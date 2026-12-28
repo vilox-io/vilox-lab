@@ -84,7 +84,10 @@ jobs:
       - name: Provide aapt2 for Android package identity checks
         run: |
           if compgen -G "$RUNNER_TEMP/lab-release/*-android.tar.gz" > /dev/null; then
-            sdkmanager "build-tools;36.0.0"
+            if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt2" ]]; then
+              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+            fi
+            "$ANDROID_HOME/build-tools/36.0.0/aapt2" version
           fi
       - name: Verify release metadata and archives
         run: |
